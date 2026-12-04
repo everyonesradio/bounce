@@ -440,15 +440,15 @@ function createWorld(canvas2) {
   scene.fog = new THREE.FogExp2(1182736, 0.055);
   const camera = new THREE.PerspectiveCamera(46, 1, 0.03, 80);
   const concrete = noiseTexture(256, 92, 38, { scratch: 120, seed: 7 });
-  concrete.repeat.set(5, 3);
+  concrete.repeat.set(7, 3);
   const wallM = new THREE.MeshStandardMaterial({ color: 9078144, map: concrete, roughness: 0.92 });
   const floorT = noiseTexture(256, 70, 30, { scratch: 200, seed: 3 });
   floorT.repeat.set(8, 8);
   const floorM = new THREE.MeshStandardMaterial({ color: 5591116, map: floorT, roughness: 0.7, metalness: 0.1 });
-  const W = 11, D = 8, H = 4.2;
+  const W = 11, D = 11.5, H = 4.2, ZC = 2.95;
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorM);
   floor.rotation.x = -Math.PI / 2;
-  floor.position.z = 1.2;
+  floor.position.z = ZC;
   floor.receiveShadow = true;
   scene.add(floor);
   const stageM = new THREE.MeshStandardMaterial({ color: 1841174, roughness: 0.55 });
@@ -464,13 +464,13 @@ function createWorld(canvas2) {
   scene.add(rug);
   for (const s of [-1, 1]) {
     const side = new THREE.Mesh(new THREE.PlaneGeometry(D, H), wallM);
-    side.position.set(s * W / 2, H / 2, 1.2);
+    side.position.set(s * W / 2, H / 2, ZC);
     side.rotation.y = -s * Math.PI / 2;
     side.receiveShadow = true;
     scene.add(side);
   }
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), wallM);
-  ceil.position.set(0, H, 1.2);
+  ceil.position.set(0, H, ZC);
   ceil.rotation.x = Math.PI / 2;
   scene.add(ceil);
   const BACK = -2.15;
@@ -515,6 +515,23 @@ function createWorld(canvas2) {
     people.push({ x, z, ph: rnd() * Math.PI * 2, amp: 0.08 + rnd() * 0.16, phone: rnd() < 0.18, arms: rnd() < 0.35 });
   }
   outside.add(crowd, heads, phones);
+  const aisleX = (z) => -1.6 + (z - 1.8) * 0.38 + 0.25 * Math.sin(z * 1.7);
+  const frontN = 150, front = [];
+  const frontM = new THREE.MeshStandardMaterial({ color: 854798, roughness: 0.9 });
+  const frontBody = new THREE.InstancedMesh(body, frontM, frontN), frontHead = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 12, 10), frontM, frontN);
+  const frontPhone = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.08, 0.14), new THREE.MeshBasicMaterial({ color: 14674431 }), frontN);
+  for (let tries = 0; front.length < frontN && tries < 4e3; tries++) {
+    const x = (rnd() - 0.5) * 10, z = 2 + rnd() * 6.2;
+    if (Math.abs(x - aisleX(z)) < 0.5) continue;
+    if (front.some((q) => Math.hypot(q.x - x, q.z - z) < 0.42)) continue;
+    front.push({ x, z, s: 0.9 + rnd() * 0.22, ph: rnd() * Math.PI * 2, amp: 0.05 + rnd() * 0.1, phone: rnd() < 0.15, lean: 0 });
+  }
+  frontBody.count = frontHead.count = frontPhone.count = front.length;
+  for (const m of [frontBody, frontHead]) m.castShadow = true;
+  scene.add(frontBody, frontHead, frontPhone);
+  const stageGlow = new THREE.PointLight(16754784, 7, 9, 1.4);
+  stageGlow.position.set(0, 1.8, 1);
+  scene.add(stageGlow);
   const strobes = [];
   for (let i = 0; i < 6; i++) {
     const sp = new THREE.SpotLight(i % 2 ? 16777215 : 16722714, 0, 30, 0.35, 0.6, 1.2);
@@ -693,7 +710,8 @@ function createWorld(canvas2) {
   });
   composer.addPass(grain);
   composer.addPass(new OutputPass());
-  const cam = { from: null, to: null, t0: 0, dur: 0.45, kick: 0, shake: 0, fovPunch: 0 };
+  const cam = { from: null, to: null, t0: 0, dur: 0.45, kick: 0, shake: 0, fovPunch: 0, fov: 46 };
+  let lastMusic = {};
   function framing(kind, I, k, aspect) {
     const f = I.group.localToWorld(I.focus.clone());
     const j = I.jackWorld;
@@ -719,6 +737,14 @@ function createWorld(canvas2) {
         const u = ease(clamp01(k * 1.6));
         return { pos: V(mid.x + 0.6 - u * 0.3, mid.y + 0.75 + u * 0.25, mid.z + 1.6 + u * 0.7), look: V(mid.x * 0.8, mid.y - 0.05, mid.z - 1.4 - u * 1.2) };
       }
+      case "enter": {
+        const bp = lastMusic.beatPhase || 0, w = clamp01(k / 0.7), r = clamp01((k - 0.7) / 0.3);
+        const z = 7.7 - 5.9 * ease(w), x = aisleX(z), step = Math.abs(Math.sin(Math.PI * bp));
+        const walk = { pos: V(x + 0.03 * Math.sin(Math.PI * (bp + (lastMusic.beatIndex || 0))), 1.6 - 0.045 * step, z), look: V(x * 0.55, 1.3 - 0.12 * w, -0.6) };
+        if (r <= 0) return { ...walk, fov: 50 };
+        const e = ease(r), px = x + (2.3 - x) * e;
+        return { pos: V(px, 1.6 + 0.15 * e, z + (1.3 - z) * Math.min(1, e * 2)), look: V(x * 0.55 + (3.2 - x * 0.55) * e, 1.2 - 0.08 * e, -0.6), fov: 50 + 8 * Math.sin(Math.PI * e) };
+      }
       case "wide":
       default:
         return { pos: V(0.4, 2.2, 5.4), look: V(0, 1, -1) };
@@ -743,7 +769,8 @@ function createWorld(canvas2) {
     camera.position.copy(pos);
     cam.look = look;
     camera.lookAt(look);
-    camera.fov = 46 * (1 - cam.fovPunch);
+    cam.fov += ((want.fov || 46) - cam.fov) * (cam.from ? u : 1);
+    camera.fov = cam.fov * (1 - cam.fovPunch);
     camera.updateProjectionMatrix();
   }
   const state = { open: 0, openTarget: 0, streak: 0, dark: 0, hue: 0, outcomes: /* @__PURE__ */ new Map() };
@@ -802,6 +829,7 @@ function createWorld(canvas2) {
     },
     // frame: t (song seconds), dt (seconds), music (levels), plan (current shot), targets in view
     frame({ t, dt, now, music, shot, shotK, inView, health, frozen }) {
+      lastMusic = music;
       if (!frozen) {
         const sec = music.section;
         state.openTarget = sec === "drop" || sec === "chorus" ? 1 : 0;
@@ -851,6 +879,33 @@ function createWorld(canvas2) {
           phones.setMatrixAt(i, dummy.matrix);
         }
         crowd.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = phones.instanceMatrix.needsUpdate = true;
+        const cx = camera.position.x, cz = camera.position.z, entering = shot.kind === "enter";
+        for (let i = 0; i < front.length; i++) {
+          const p = front[i];
+          const near = entering ? Math.exp(-((p.z - cz) ** 2) / 0.6) : 0;
+          p.lean += ((Math.sign(p.x - cx) || 1) * 0.22 * near - p.lean) * Math.min(1, dt * 4);
+          const bounce = Math.abs(Math.sin(music.beatPhase * Math.PI + p.ph * 0.15)) * p.amp * (0.5 + music.energy) + 0.04 * music.kick;
+          dummy.scale.setScalar(p.s);
+          dummy.position.set(p.x + p.lean, 0.58 * p.s + bounce, p.z);
+          dummy.rotation.set(0, Math.sin(now * 0.7 + p.ph) * 0.3, p.lean * 0.4);
+          dummy.updateMatrix();
+          frontBody.setMatrixAt(i, dummy.matrix);
+          dummy.position.y += 0.6 * p.s;
+          dummy.updateMatrix();
+          frontHead.setMatrixAt(i, dummy.matrix);
+          if (p.phone) {
+            dummy.position.set(p.x + p.lean + 0.1, 1.62 * p.s + bounce + 0.2, p.z - 0.12);
+            dummy.rotation.set(0, Math.PI, 0);
+            dummy.updateMatrix();
+          } else {
+            dummy.position.set(0, -50, 0);
+            dummy.updateMatrix();
+          }
+          frontPhone.setMatrixAt(i, dummy.matrix);
+        }
+        dummy.scale.setScalar(1);
+        frontBody.instanceMatrix.needsUpdate = frontHead.instanceMatrix.needsUpdate = frontPhone.instanceMatrix.needsUpdate = true;
+        stageGlow.intensity = 5 + 6 * music.kick;
         for (const I of Object.values(inst)) {
           I.idle(dt, music);
           const L = I.jack.lamp;
@@ -906,9 +961,9 @@ function createWorld(canvas2) {
         }
         P.s.position.copy(at);
         P.s.visible = true;
-        const big = (a.target.big ? 1.35 : 1) * Math.max(1, camera.position.distanceTo(at) / 1.4);
+        const big = (a.target.big ? 1.35 : 1) * Math.min(2.2, Math.max(1, camera.position.distanceTo(at) / 1.6));
         P.s.scale.setScalar(big * (0.8 + 0.5 * u));
-        P.halo.scale.setScalar((0.12 + 0.14 * u * u) * big);
+        P.halo.scale.setScalar((0.1 + 0.1 * u * u) * big);
         P.trail.forEach((x, k) => {
           const uu = Math.max(0, u - (k + 1) * 0.022);
           x.position.copy(curve.getPointAt(runFrom + (1 - runFrom) * uu));
@@ -1266,8 +1321,8 @@ function createSfx(ctx, out) {
   }
   const TAP = { perfect: [1, 4200], good: [0.75, 3200], ok: [0.5, 2e3] };
   return {
-    hit(grade, big = false) {
-      const at = ctx.currentTime, [level, hz] = TAP[grade] || TAP.ok, k = level * (big ? 1.25 : 1);
+    hit(grade, big = false, when = 0) {
+      const at = Math.max(ctx.currentTime, when || 0), [level, hz] = TAP[grade] || TAP.ok, k = level * (big ? 1.25 : 1);
       thump(at, 210, 55, 0.12, 0.9 * k);
       burst(at, 0.045, "highpass", hz, 0.8 * k);
       if (grade === "perfect") burst(at + 0.015, 0.16, "bandpass", 6800, 0.45 * k, 2);
@@ -1323,8 +1378,7 @@ function onsetsFrom(notes) {
   return out;
 }
 var KINDS = ["close", "side", "wide", "low", "top"];
-function planShots(song, targets, { barsPerShot = 2 } = {}) {
-  const bars = song.bars || [];
+function planShots(song, targets, { barsPerShot = 2, bars = song.bars || [] } = {}) {
   const sections = song.analysis?.sections || [];
   const peak = sections.reduce((a, s) => !a || (s.energy ?? 0) > (a.energy ?? 0) ? s : a, null);
   const dropAt = peak ? peak.t0 : Infinity;
@@ -1377,7 +1431,12 @@ var json = (u) => fetch(u).then((r) => r.ok ? r.json() : null).catch(() => null)
 async function boot() {
   const song = await loadSong();
   const ctx = new AudioContext();
-  const player = new SlicePlayer(ctx, { ...song.audio, earn: null });
+  const hall = ctx.createBiquadFilter();
+  hall.type = "lowpass";
+  hall.frequency.value = 2e4;
+  hall.Q.value = 0.5;
+  hall.connect(ctx.destination);
+  const player = new SlicePlayer(ctx, { ...song.audio, earn: null, output: hall });
   const band = new SongBand(player, { chart: song.chart, notes: "notes.json", band: "band.json", sound: "pluck" });
   let startAt = Math.max(0, +params.get("seek") || 0), started = false;
   async function start() {
@@ -1414,7 +1473,11 @@ async function boot() {
   const sfx = createSfx(ctx, band.sfx);
   const onsets = onsetsFrom(notes);
   const targets = song.chart.targets.map((g) => ({ ...g, inst: instrumentOf(g, onsets) }));
-  const { shots } = planShots(song, targets);
+  const entryIdx = song.chapters.findIndex((c) => c.entrance);
+  const enterEnd = entryIdx >= 0 ? song.chapters[entryIdx + 1]?.t0 ?? 0 : 0;
+  const enterShot = { t0: 0, t1: enterEnd, inst: "mic", kind: "enter", section: "door" };
+  const downbeats = song.chart.downbeats || song.bars;
+  const { shots } = planShots(song, targets, { bars: downbeats.filter((t) => t >= enterEnd - 0.01) });
   const byId = new Map(targets.map((g) => [g.id, g]));
   const instOf = (target) => byId.get(target?.id)?.inst || "pads";
   const cls = drums?.classes || {};
@@ -1477,6 +1540,7 @@ async function boot() {
     finished = false;
     warned = false;
     health = 1;
+    shown.length = 0;
     hud.reset();
     world.reset?.();
     PM.restart();
@@ -1486,12 +1550,8 @@ async function boot() {
   PM.on("hit", (e) => {
     const name = instOf(e.target);
     band.hit(e.target, e.grade);
-    sfx.hit(e.grade, !!e.target?.big);
-    world.hit(e.target, e.grade, name);
-    hud.hit(e, screenOf(name));
-    world.setStreak(e.combo);
-    if (e.combo > 0 && e.combo % 10 === 0) sfx.streak();
-    if (e.grade === "perfect") hitStopUntil = performance.now() + 50;
+    sfx.hit(e.grade, !!e.target?.big, e.at);
+    shown.push({ e, name, at: e.target?.t ?? 0 });
     if (e.grade !== "ok") setHealth(health + 0.025);
   });
   PM.on("miss", (e) => {
@@ -1504,6 +1564,7 @@ async function boot() {
     setHealth(health - 0.08);
   });
   PM.on("empty", () => {
+    if (player.time() < enterEnd) return;
     const name = shotAt(shots, player.time()).shot?.inst || "pads";
     sfx.empty();
     world.empty(name);
@@ -1522,6 +1583,23 @@ async function boot() {
     hud.standing(s);
   });
   PM.on("continue", () => PM.done());
+  const shown = [];
+  function show(t) {
+    while (shown.length && shown[0].at <= t + 4e-3) {
+      const { e, name } = shown.shift();
+      world.hit(e.target, e.grade, name);
+      hud.hit(e, screenOf(name));
+      world.setStreak(e.combo);
+      if (e.combo > 0 && e.combo % 10 === 0) sfx.streak();
+      if (e.grade === "perfect") hitStopUntil = performance.now() + 50;
+    }
+  }
+  function muffle(t) {
+    const k = enterEnd > 0 ? Math.max(0, Math.min(1, t / enterEnd)) : 1;
+    const open = k < 0.62 ? 0 : Math.min(1, (k - 0.62) / 0.34);
+    const hz = 320 * Math.pow(2e4 / 320, open * open * (3 - 2 * open));
+    hall.frequency.setTargetAtTime(hz, ctx.currentTime, 0.06);
+  }
   let last = performance.now();
   function frame(nowMs) {
     requestAnimationFrame(frame);
@@ -1533,7 +1611,10 @@ async function boot() {
     const beat = PM.beat?.() || null;
     const beatSec = beat?.beatSec || 0.5;
     const lead = LEAD_BEATS * beatSec;
-    const { shot, i } = shotAt(shots, t);
+    show(t);
+    muffle(t);
+    const entering = t < enterEnd;
+    const { shot, i } = entering ? { shot: enterShot, i: -1 } : shotAt(shots, t);
     const shotK = (t - shot.t0) / Math.max(1e-3, shot.t1 - shot.t0);
     const inView = [];
     for (let k = 0; k < targets.length; k++) {
@@ -1542,7 +1623,9 @@ async function boot() {
       if (d < -0.9) continue;
       inView.push({ target: g, u: 1 - d / lead, dt: -d });
     }
-    world.frame({ t, dt, now: nowMs / 1e3, music: hearing(t, beat), shot, shotK, shotIndex: i, inView, health, frozen: over });
+    const music = hearing(t, beat);
+    music.beatIndex = Math.floor(beat?.beat ?? 0);
+    world.frame({ t, dt, now: nowMs / 1e3, music, shot, shotK, shotIndex: i, inView, health, frozen: over });
     hud.draw(dt, beat?.phase ?? 0);
     hud.render();
   }

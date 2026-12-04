@@ -23,8 +23,8 @@ export function createSfx(ctx, out) {
   }
   const TAP = { perfect: [1, 4200], good: [0.75, 3200], ok: [0.5, 2000] };
   return {
-    hit(grade, big = false) {
-      const at = ctx.currentTime, [level, hz] = TAP[grade] || TAP.ok, k = level * (big ? 1.25 : 1);
+    hit(grade, big = false, when = 0) { // when: the AudioContext second the record plays the note, so an early press lands on it
+      const at = Math.max(ctx.currentTime, when || 0), [level, hz] = TAP[grade] || TAP.ok, k = level * (big ? 1.25 : 1);
       thump(at, 210, 55, 0.12, 0.9 * k);
       burst(at, 0.045, 'highpass', hz, 0.8 * k);
       if (grade === 'perfect') burst(at + 0.015, 0.16, 'bandpass', 6800, 0.45 * k, 2); // the jack lamp's sizzle

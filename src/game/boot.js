@@ -20,7 +20,9 @@ const json = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => n
 async function boot() {
   const song = await loadSong();
   const ctx = new AudioContext();
-  const player = new SlicePlayer(ctx, { ...song.audio, earn: null });
+  // the hall: the whole mix passes a lowpass that is shut while you walk in through the crowd and opens at the front
+  const hall = ctx.createBiquadFilter(); hall.type = 'lowpass'; hall.frequency.value = 20000; hall.Q.value = 0.5; hall.connect(ctx.destination);
+  const player = new SlicePlayer(ctx, { ...song.audio, earn: null, output: hall });
   const band = new SongBand(player, { chart: song.chart, notes: 'notes.json', band: 'band.json', sound: 'pluck' });
   let startAt = Math.max(0, +params.get('seek') || 0), started = false;
   async function start() {
@@ -46,7 +48,12 @@ async function boot() {
   // who plays what, and the shots
   const onsets = onsetsFrom(notes);
   const targets = song.chart.targets.map((g) => ({ ...g, inst: instrumentOf(g, onsets) }));
-  const { shots } = planShots(song, targets);
+  // the entrance chapter (song.json marks it) is the walk in; the shots start on the downbeat where it ends
+  const entryIdx = song.chapters.findIndex((c) => c.entrance);
+  const enterEnd = entryIdx >= 0 ? (song.chapters[entryIdx + 1]?.t0 ?? 0) : 0;
+  const enterShot = { t0: 0, t1: enterEnd, inst: 'mic', kind: 'enter', section: 'door' };
+  const downbeats = song.chart.downbeats || song.bars;
+  const { shots } = planShots(song, targets, { bars: downbeats.filter((t) => t >= enterEnd - 0.01) });
   const byId = new Map(targets.map((g) => [g.id, g]));
   const instOf = (target) => byId.get(target?.id)?.inst || 'pads';
 
@@ -86,19 +93,16 @@ async function boot() {
     }
   };
   const restart = () => {
-    over = false; finished = false; warned = false; health = 1; hud.reset(); world.reset?.();
+    over = false; finished = false; warned = false; health = 1; shown.length = 0; hud.reset(); world.reset?.();
     PM.restart(); PM.play();
   };
 
   const screenOf = (name) => world.jackScreen(name);
   PM.on('hit', (e) => {
     const name = instOf(e.target);
-    band.hit(e.target, e.grade); sfx.hit(e.grade, !!e.target?.big);
-    world.hit(e.target, e.grade, name);
-    hud.hit(e, screenOf(name));
-    world.setStreak(e.combo);
-    if (e.combo > 0 && e.combo % 10 === 0) sfx.streak();
-    if (e.grade === 'perfect') hitStopUntil = performance.now() + 50;
+    band.hit(e.target, e.grade); sfx.hit(e.grade, !!e.target?.big, e.at);
+    // the picture answers when the note is heard: an early press waits for it, a late one shows at once
+    shown.push({ e, name, at: e.target?.t ?? 0 });
     if (e.grade !== 'ok') setHealth(health + 0.025);
   });
   PM.on('miss', (e) => {
@@ -107,6 +111,7 @@ async function boot() {
     setHealth(health - 0.08);
   });
   PM.on('empty', () => {
+    if (player.time() < enterEnd) return; // a tap on the way in is free
     const name = shotAt(shots, player.time()).shot?.inst || 'pads';
     sfx.empty(); world.empty(name); hud.empty(screenOf(name));
     setHealth(health - 0.03);
@@ -117,6 +122,23 @@ async function boot() {
   PM.on('continue', () => PM.done());
 
 
+
+  const shown = [];
+  function show(t) {
+    while (shown.length && shown[0].at <= t + 0.004) {
+      const { e, name } = shown.shift();
+      world.hit(e.target, e.grade, name); hud.hit(e, screenOf(name)); world.setStreak(e.combo);
+      if (e.combo > 0 && e.combo % 10 === 0) sfx.streak();
+      if (e.grade === 'perfect') hitStopUntil = performance.now() + 50;
+    }
+  }
+  // how shut the hall is: closed for the walk, opening over its last stretch (share of the chapter, never a second)
+  function muffle(t) {
+    const k = enterEnd > 0 ? Math.max(0, Math.min(1, t / enterEnd)) : 1;
+    const open = k < 0.62 ? 0 : Math.min(1, (k - 0.62) / 0.34);
+    const hz = 320 * Math.pow(20000 / 320, open * open * (3 - 2 * open));
+    hall.frequency.setTargetAtTime(hz, ctx.currentTime, 0.06);
+  }
 
   // the loop
   let last = performance.now();
@@ -129,7 +151,9 @@ async function boot() {
     const beat = PM.beat?.() || null;
     const beatSec = beat?.beatSec || 0.5;
     const lead = LEAD_BEATS * beatSec;
-    const { shot, i } = shotAt(shots, t);
+    show(t); muffle(t);
+    const entering = t < enterEnd;
+    const { shot, i } = entering ? { shot: enterShot, i: -1 } : shotAt(shots, t);
     const shotK = (t - shot.t0) / Math.max(0.001, shot.t1 - shot.t0);
     const inView = [];
     for (let k = 0; k < targets.length; k++) {
@@ -138,7 +162,8 @@ async function boot() {
       if (d < -0.9) continue;
       inView.push({ target: g, u: 1 - d / lead, dt: -d });
     }
-    world.frame({ t, dt, now: nowMs / 1000, music: hearing(t, beat), shot, shotK, shotIndex: i, inView, health, frozen: over });
+    const music = hearing(t, beat); music.beatIndex = Math.floor(beat?.beat ?? 0);
+    world.frame({ t, dt, now: nowMs / 1000, music, shot, shotK, shotIndex: i, inView, health, frozen: over });
     hud.draw(dt, beat?.phase ?? 0);
     hud.render();
   }

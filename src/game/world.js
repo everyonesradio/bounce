@@ -308,20 +308,20 @@ export function createWorld(canvas) {
 
   // room ---------------------------------------------------------------------------------------------------------------
   const concrete = noiseTexture(256, 92, 38, { scratch: 120, seed: 7 });
-  concrete.repeat.set(5, 3);
+  concrete.repeat.set(7, 3);
   const wallM = new THREE.MeshStandardMaterial({ color: 0x8a8580, map: concrete, roughness: 0.92 });
   const floorT = noiseTexture(256, 70, 30, { scratch: 200, seed: 3 }); floorT.repeat.set(8, 8);
   const floorM = new THREE.MeshStandardMaterial({ color: 0x55504c, map: floorT, roughness: 0.7, metalness: 0.1 });
-  const W = 11, D = 8, H = 4.2;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorM); floor.rotation.x = -Math.PI / 2; floor.position.z = 1.2; floor.receiveShadow = true; scene.add(floor);
+  const W = 11, D = 11.5, H = 4.2, ZC = 2.95;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorM); floor.rotation.x = -Math.PI / 2; floor.position.z = ZC; floor.receiveShadow = true; scene.add(floor);
   const stageM = new THREE.MeshStandardMaterial({ color: 0x1c1816, roughness: 0.55 });
   const stage = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.36, 2.9), stageM); stage.position.set(0, 0.18, -0.6); stage.receiveShadow = true; stage.castShadow = true; scene.add(stage);
   const rug = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 2.2), new THREE.MeshStandardMaterial({ map: rugTexture(), roughness: 1 }));
   rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.362, -0.45); rug.receiveShadow = true; scene.add(rug);
   for (const s of [-1, 1]) {
-    const side = new THREE.Mesh(new THREE.PlaneGeometry(D, H), wallM); side.position.set(s * W / 2, H / 2, 1.2); side.rotation.y = -s * Math.PI / 2; side.receiveShadow = true; scene.add(side);
+    const side = new THREE.Mesh(new THREE.PlaneGeometry(D, H), wallM); side.position.set(s * W / 2, H / 2, ZC); side.rotation.y = -s * Math.PI / 2; side.receiveShadow = true; scene.add(side);
   }
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), wallM); ceil.position.set(0, H, 1.2); ceil.rotation.x = Math.PI / 2; scene.add(ceil);
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), wallM); ceil.position.set(0, H, ZC); ceil.rotation.x = Math.PI / 2; scene.add(ceil);
   // the back wall is a roller shutter between two concrete piers; above it, a lintel
   const BACK = -2.15;
   for (const s of [-1, 1]) { const pier = new THREE.Mesh(new THREE.BoxGeometry(1.3, H, 0.4), wallM); pier.position.set(s * (W / 2 - 0.65), H / 2, BACK - 0.2); scene.add(pier); }
@@ -354,6 +354,22 @@ export function createWorld(canvas) {
     people.push({ x, z, ph: rnd() * Math.PI * 2, amp: 0.08 + rnd() * 0.16, phone: rnd() < 0.18, arms: rnd() < 0.35 });
   }
   outside.add(crowd, heads, phones);
+  // the crowd in front of the stage: the walk in goes through it, along an aisle that drifts left toward the front
+  const aisleX = (z) => -1.6 + (z - 1.8) * 0.38 + 0.25 * Math.sin(z * 1.7);
+  const frontN = 150, front = [];
+  const frontM = new THREE.MeshStandardMaterial({ color: 0x0d0b0e, roughness: 0.9 });
+  const frontBody = new THREE.InstancedMesh(body, frontM, frontN), frontHead = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 12, 10), frontM, frontN);
+  const frontPhone = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.08, 0.14), new THREE.MeshBasicMaterial({ color: 0xdfe9ff }), frontN);
+  for (let tries = 0; front.length < frontN && tries < 4000; tries++) {
+    const x = (rnd() - 0.5) * 10, z = 2.0 + rnd() * 6.2;
+    if (Math.abs(x - aisleX(z)) < 0.5) continue;
+    if (front.some((q) => Math.hypot(q.x - x, q.z - z) < 0.42)) continue;
+    front.push({ x, z, s: 0.9 + rnd() * 0.22, ph: rnd() * Math.PI * 2, amp: 0.05 + rnd() * 0.1, phone: rnd() < 0.15, lean: 0 });
+  }
+  frontBody.count = frontHead.count = frontPhone.count = front.length;
+  for (const m of [frontBody, frontHead]) m.castShadow = true;
+  scene.add(frontBody, frontHead, frontPhone);
+  const stageGlow = new THREE.PointLight(0xffa860, 7, 9, 1.4); stageGlow.position.set(0, 1.8, 1.0); scene.add(stageGlow);
   const strobes = [];
   for (let i = 0; i < 6; i++) {
     const sp = new THREE.SpotLight(i % 2 ? 0xffffff : 0xff2b1a, 0, 30, 0.35, 0.6, 1.2);
@@ -489,7 +505,8 @@ export function createWorld(canvas) {
   composer.addPass(new OutputPass());
 
   // camera director -----------------------------------------------------------------------------------------------------
-  const cam = { from: null, to: null, t0: 0, dur: 0.45, kick: 0, shake: 0, fovPunch: 0 };
+  const cam = { from: null, to: null, t0: 0, dur: 0.45, kick: 0, shake: 0, fovPunch: 0, fov: 46 };
+  let lastMusic = {};
   function framing(kind, I, k, aspect) {
     const f = I.group.localToWorld(I.focus.clone());
     const j = I.jackWorld;
@@ -505,6 +522,16 @@ export function createWorld(canvas) {
       case 'top': return { pos: V(mid.x + 0.02, mid.y + 1.45 * far + drift * 0.5, mid.z + 0.45 * far), look: mid.clone().add(V(0, 0, -0.02)) };
       case 'rise': { const u = ease(clamp01(k)); return { pos: V(mid.x * (1 - u), mid.y + 0.5 + u * 3.0, mid.z + 1.3 - u * 0.3), look: V(mid.x * (1 - u), STAGE_Y + 0.2, mid.z - u * 0.9) }; }
       case 'drop': { const u = ease(clamp01(k * 1.6)); return { pos: V(mid.x + 0.6 - u * 0.3, mid.y + 0.75 + u * 0.25, mid.z + 1.6 + u * 0.7), look: V(mid.x * 0.8, mid.y - 0.05, mid.z - 1.4 - u * 1.2) }; }
+      case 'enter': {
+        // walk in through the crowd at head height, a step on every beat, then stand at the front and look along the stage
+        const bp = lastMusic.beatPhase || 0, w = clamp01(k / 0.7), r = clamp01((k - 0.7) / 0.3);
+        const z = 7.7 - 5.9 * ease(w), x = aisleX(z), step = Math.abs(Math.sin(Math.PI * bp));
+        const walk = { pos: V(x + 0.03 * Math.sin(Math.PI * (bp + (lastMusic.beatIndex || 0))), 1.6 - 0.045 * step, z), look: V(x * 0.55, 1.3 - 0.12 * w, -0.6) };
+        if (r <= 0) return { ...walk, fov: 50 };
+        // the front: step into the gap between the crowd and the stage, then look along it, bass to decks
+        const e = ease(r), px = x + (2.3 - x) * e;
+        return { pos: V(px, 1.6 + 0.15 * e, z + (1.3 - z) * Math.min(1, e * 2)), look: V(x * 0.55 + (3.2 - x * 0.55) * e, 1.2 - 0.08 * e, -0.6), fov: 50 + 8 * Math.sin(Math.PI * e) };
+      }
       case 'wide': default: return { pos: V(0.4, 2.2, 5.4), look: V(0, 1.0, -1.0) };
     }
   }
@@ -520,7 +547,8 @@ export function createWorld(canvas) {
     const look = cam.from ? cam.from.look.clone().lerp(want.look, u) : want.look.clone();
     if (cam.shake > 0) { pos.x += (Math.random() - 0.5) * cam.shake; pos.y += (Math.random() - 0.5) * cam.shake; }
     camera.position.copy(pos); cam.look = look; camera.lookAt(look);
-    camera.fov = 46 * (1 - cam.fovPunch); camera.updateProjectionMatrix();
+    cam.fov += ((want.fov || 46) - cam.fov) * (cam.from ? u : 1);
+    camera.fov = cam.fov * (1 - cam.fovPunch); camera.updateProjectionMatrix();
   }
 
   // ---------------------------------------------------------------------------------------------------------------------
@@ -559,6 +587,7 @@ export function createWorld(canvas) {
     reset() { state.outcomes.clear(); state.streak = 0; },
     // frame: t (song seconds), dt (seconds), music (levels), plan (current shot), targets in view
     frame({ t, dt, now, music, shot, shotK, inView, health, frozen }) {
+      lastMusic = music;
       if (!frozen) {
         // the music moves the room
         const sec = music.section;
@@ -590,6 +619,23 @@ export function createWorld(canvas) {
           phones.setMatrixAt(i, dummy.matrix);
         }
         crowd.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = phones.instanceMatrix.needsUpdate = true;
+        const cx = camera.position.x, cz = camera.position.z, entering = shot.kind === 'enter';
+        for (let i = 0; i < front.length; i++) {
+          const p = front[i];
+          const near = entering ? Math.exp(-((p.z - cz) ** 2) / 0.6) : 0; // people step aside as you pass
+          p.lean += ((Math.sign(p.x - cx) || 1) * 0.22 * near - p.lean) * Math.min(1, dt * 4);
+          const bounce = Math.abs(Math.sin(music.beatPhase * Math.PI + p.ph * 0.15)) * p.amp * (0.5 + music.energy) + 0.04 * music.kick;
+          dummy.scale.setScalar(p.s);
+          dummy.position.set(p.x + p.lean, 0.58 * p.s + bounce, p.z); dummy.rotation.set(0, Math.sin(now * 0.7 + p.ph) * 0.3, p.lean * 0.4); dummy.updateMatrix();
+          frontBody.setMatrixAt(i, dummy.matrix);
+          dummy.position.y += 0.6 * p.s; dummy.updateMatrix(); frontHead.setMatrixAt(i, dummy.matrix);
+          if (p.phone) { dummy.position.set(p.x + p.lean + 0.1, 1.62 * p.s + bounce + 0.2, p.z - 0.12); dummy.rotation.set(0, Math.PI, 0); dummy.updateMatrix(); }
+          else { dummy.position.set(0, -50, 0); dummy.updateMatrix(); }
+          frontPhone.setMatrixAt(i, dummy.matrix);
+        }
+        dummy.scale.setScalar(1);
+        frontBody.instanceMatrix.needsUpdate = frontHead.instanceMatrix.needsUpdate = frontPhone.instanceMatrix.needsUpdate = true;
+        stageGlow.intensity = 5 + 6 * music.kick;
         for (const I of Object.values(inst)) {
           I.idle(dt, music);
           const L = I.jack.lamp; L.emissiveIntensity = Math.max(0.6, L.emissiveIntensity - dt * 9);
@@ -623,9 +669,9 @@ export function createWorld(canvas) {
         if (dead) { const f = Math.max(0, a.dt - 0.15); at.y -= 1.6 * f * f + 0.4 * f; at.x += 0.2 * f; P.m.color.copy(red); P.halo.material.color.copy(red); }
         else { P.m.color.copy(white); P.halo.material.color.copy(jackCol); }
         P.s.position.copy(at); P.s.visible = true;
-        const big = (a.target.big ? 1.35 : 1) * Math.max(1, camera.position.distanceTo(at) / 1.4);
+        const big = (a.target.big ? 1.35 : 1) * Math.min(2.2, Math.max(1, camera.position.distanceTo(at) / 1.6));
         P.s.scale.setScalar(big * (0.8 + 0.5 * u));
-        P.halo.scale.setScalar((0.12 + 0.14 * u * u) * big);
+        P.halo.scale.setScalar((0.1 + 0.1 * u * u) * big);
         P.trail.forEach((x, k) => {
           const uu = Math.max(0, u - (k + 1) * 0.022);
           x.position.copy(curve.getPointAt(runFrom + (1 - runFrom) * uu)); x.visible = !dead && uu > 0; x.material.color.copy(jackCol); x.scale.setScalar((0.8 - k * 0.13) * big);

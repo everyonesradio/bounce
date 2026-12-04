@@ -2,16 +2,66 @@
   "version": 1,
   "title": "Just The Way You Are",
   "artist": "Milky & Mall Grab",
-  "audio": { "stems": ["drums", "bass", "vocals", "guitar", "piano", "other"], "base": "assets/stems/", "ext": ".mp3" },
+  "audio": {
+    "stems": [
+      "drums",
+      "bass",
+      "vocals",
+      "guitar",
+      "piano",
+      "other"
+    ],
+    "base": "assets/stems/",
+    "ext": ".mp3"
+  },
   "chart": "chart.json",
   "chapters": [
-    { "id": "floor", "t0": 0 },
-    { "id": "lights-down", "t0": 97.5 },
-    { "id": "hush", "t0": 104.5 },
-    { "id": "rise", "t0": 111.25 },
-    { "id": "open", "t0": 123.5 },
-    { "id": "last-call", "t0": 153 }
+    {
+      "id": "door",
+      "t0": 0,
+      "entrance": true
+    },
+    {
+      "id": "floor",
+      "t0": 10.4986
+    },
+    {
+      "id": "lights-down",
+      "t0": 97.5
+    },
+    {
+      "id": "hush",
+      "t0": 104.5
+    },
+    {
+      "id": "rise",
+      "t0": 111.25
+    },
+    {
+      "id": "open",
+      "t0": 123.5
+    },
+    {
+      "id": "last-call",
+      "t0": 153
+    }
   ],
-  "presses": { "follow": ["drums", "lead", "bass"] },
-  "files": { "notes.json": "notes", "drums.json": "drums", "band.json": "data" }
+  "presses": {
+    "follow": [
+      "drums",
+      "lead",
+      "bass"
+    ]
+  },
+  "files": {
+    "notes.json": "notes",
+    "drums.json": "drums",
+    "band.json": "data"
+  },
+  "moments": {
+    "arrive": {
+      "t": 10.4986,
+      "kind": "downbeat"
+    }
+  }
 }

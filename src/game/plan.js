@@ -54,8 +54,7 @@ export function thin(targets, beat, beat0) {
 // angle. The bar before the peak lifts the camera straight up; the peak's first shot is the set piece.
 const KINDS = ['close', 'side', 'wide', 'low', 'top'];
 
-export function planShots(song, targets, { barsPerShot = 2 } = {}) {
-  const bars = song.bars || [];
+export function planShots(song, targets, { barsPerShot = 2, bars = song.bars || [] } = {}) {
   const sections = song.analysis?.sections || [];
   const peak = sections.reduce((a, s) => (!a || (s.energy ?? 0) > (a.energy ?? 0) ? s : a), null);
   const dropAt = peak ? peak.t0 : Infinity;
