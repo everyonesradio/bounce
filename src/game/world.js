@@ -1,0 +1,670 @@
+// The room: a basement studio-bar at night, a stage of instruments wired to a patch panel, a roller shutter that opens
+// on the peak onto a packed floor. Everything here is three.js; the song reaches it only through the numbers boot.js hands in.
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const ease = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+
+const C = {
+  jack: 0xffb347, // the mark: the same amber jack lamp on every instrument
+  pulse: 0xfff1d6,
+  miss: 0xff2a1f,
+  neon: 0x7dff6a,
+  tungsten: 0xffb070,
+  emergency: 0xff2b1a,
+  pad: [0xff7a1a, 0xb8ff3d, 0xff7a1a, 0xb8ff3d],
+};
+
+function noiseTexture(size, base, spread, { scratch = 0, seed = 1 } = {}) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d');
+  const img = g.createImageData(size, size);
+  let s = seed;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < size * size; i++) {
+    const n = base + (rnd() - 0.5) * spread + (rnd() < 0.002 ? -40 : 0);
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = Math.max(0, Math.min(255, n));
+    img.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  g.globalAlpha = 0.18;
+  for (let i = 0; i < scratch; i++) {
+    g.strokeStyle = rnd() < 0.5 ? '#000' : '#fff';
+    g.beginPath(); const x = rnd() * size, y = rnd() * size; g.moveTo(x, y); g.lineTo(x + (rnd() - 0.5) * 60, y + (rnd() - 0.5) * 60); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function labelTexture(text, { w = 512, h = 128, bg = '#e9e4d6', fg = '#1a1a1a', font = '64px "Permanent Marker", sans-serif' } = {}) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  g.fillStyle = fg; g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, w / 2, h / 2 + 4);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+const mats = {};
+function mat(name, make) { return mats[name] || (mats[name] = make()); }
+
+// ---------------------------------------------------------------------------------------------------------------- stands
+function stand(height, width) {
+  const g = new THREE.Group();
+  const metal = mat('stand', () => new THREE.MeshStandardMaterial({ color: 0x1b1b1d, metalness: 0.8, roughness: 0.45 }));
+  const legG = new THREE.CylinderGeometry(0.018, 0.018, Math.hypot(height, width * 0.7), 8);
+  for (const s of [-1, 1]) {
+    const leg = new THREE.Mesh(legG, metal);
+    leg.position.set(0, height / 2, 0);
+    leg.rotation.z = s * Math.atan2(width * 0.7, height);
+    leg.castShadow = true; g.add(leg);
+  }
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, width, 8), metal);
+  bar.rotation.z = Math.PI / 2; bar.position.y = height - 0.01; g.add(bar);
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.02, 0.36), metal);
+    arm.position.set(s * width * 0.38, height, 0); g.add(arm);
+  }
+  return g;
+}
+
+function jackOn(group, at) {
+  const j = new THREE.Group();
+  const chrome = mat('chrome', () => new THREE.MeshStandardMaterial({ color: 0xdedede, metalness: 1, roughness: 0.18 }));
+  const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.014, 6), chrome);
+  nut.rotation.x = Math.PI / 2; j.add(nut);
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0x331a00, emissive: C.jack, emissiveIntensity: 0.6, roughness: 0.4 });
+  const lamp = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.009, 10, 32), lampMat);
+  j.add(lamp);
+  const plug = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.07, 12), chrome);
+  plug.rotation.x = Math.PI / 2; plug.position.z = 0.035; j.add(plug);
+  j.position.copy(at);
+  group.add(j);
+  return { node: j, lamp: lampMat };
+}
+
+// ------------------------------------------------------------------------------------------------------------ instruments
+function makePads() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.085, 0.4, 3, 0.012),
+    new THREE.MeshStandardMaterial({ color: 0xbdbab2, roughness: 0.62, metalness: 0.05 }));
+  body.castShadow = body.receiveShadow = true; body.position.y = 0.0425; g.add(body);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.06),
+    new THREE.MeshStandardMaterial({ color: 0x9fd18a, emissive: 0x6faa4f, emissiveIntensity: 0.35, roughness: 0.3 }));
+  screen.rotation.x = -Math.PI / 2; screen.position.set(-0.11, 0.0865, -0.11); g.add(screen);
+  const logo = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 0.03), new THREE.MeshBasicMaterial({ map: labelTexture('BOUNCE', { bg: '#bdbab2', fg: '#c8211b', font: 'bold 76px Arial Black, sans-serif' }) }));
+  logo.rotation.x = -Math.PI / 2; logo.position.set(0.1, 0.0866, -0.165); g.add(logo);
+  const knobM = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.5 });
+  const knobs = [];
+  for (let i = 0; i < 3; i++) {
+    const k = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.015, 0.02, 16), i === 0 ? new THREE.MeshStandardMaterial({ color: 0xc8211b, roughness: 0.4 }) : knobM);
+    k.position.set(-0.17 + i * 0.05, 0.095, 0.02); g.add(k); knobs.push(k);
+  }
+  const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.012, 32), knobM);
+  wheel.position.set(-0.12, 0.092, 0.11); g.add(wheel);
+  const pads = [];
+  const padG = new RoundedBoxGeometry(0.052, 0.018, 0.052, 2, 0.006);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+    const m = new THREE.MeshStandardMaterial({ color: 0x8e8c86, roughness: 0.85, emissive: C.pad[(r + c) % 4], emissiveIntensity: 0 });
+    const p = new THREE.Mesh(padG, m);
+    p.position.set(0.005 + c * 0.06, 0.09, -0.08 + r * 0.06);
+    p.castShadow = true; g.add(p); pads.push({ mesh: p, mat: m, y: 0.09, press: 0 });
+  }
+  const jack = jackOn(g, V(-0.245, 0.045, 0.12));
+  jack.node.rotation.y = -Math.PI / 2;
+  const st = stand(0.92, 0.6); st.position.y = -0.92; g.add(st);
+  return {
+    name: 'pads', group: g, jack, focus: V(0.0, 0.09, 0.02), size: 0.5,
+    hit(target, grade, power) {
+      const n = target ? (target.cls === 'kick' ? [12, 13] : target.cls === 'snare' ? [9, 10] : [((target.p || 0) * 7 + Math.round((target.t || 0) * 13)) % 16]) : [0];
+      for (const i of n) { pads[i].press = power; }
+      knobs[0].rotation.y += 0.6 * power;
+    },
+    idle(dt, music) {
+      for (const p of pads) {
+        p.press = Math.max(0, p.press - dt * 4);
+        p.mesh.position.y = p.y - 0.008 * Math.min(1, p.press * 1.4);
+        p.mat.emissiveIntensity = 3.2 * p.press + 0.05 * music.hat;
+      }
+      screen.material.emissiveIntensity = 0.3 + 0.25 * music.kick;
+    },
+  };
+}
+
+function keyboard(n, { white = 0xf3efe6, black = 0x111111, w = 0.024, depth = 0.13 } = {}) {
+  const g = new THREE.Group();
+  const keys = [];
+  const wm = new THREE.MeshStandardMaterial({ color: white, roughness: 0.35 });
+  const bm = new THREE.MeshStandardMaterial({ color: black, roughness: 0.35 });
+  const wg = new THREE.BoxGeometry(w * 0.94, 0.016, depth);
+  const bg = new THREE.BoxGeometry(w * 0.55, 0.018, depth * 0.62);
+  const pattern = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0];
+  let x = 0;
+  for (let i = 0; i < n; i++) {
+    const isBlack = pattern[i % 12] === 1;
+    const pivot = new THREE.Group();
+    const k = new THREE.Mesh(isBlack ? bg : wg, isBlack ? bm : wm);
+    k.castShadow = true;
+    if (isBlack) { pivot.position.set(x - w / 2, 0.014, -depth / 2); k.position.set(0, 0, depth * 0.31); }
+    else { pivot.position.set(x, 0, -depth / 2); k.position.set(0, 0, depth / 2); x += w; }
+    pivot.add(k); g.add(pivot); keys.push({ pivot, press: 0 });
+  }
+  g.position.x = -x / 2;
+  return { group: g, keys, width: x };
+}
+
+function makeKeys() {
+  const g = new THREE.Group();
+  const kb = keyboard(37, { w: 0.026, depth: 0.14 });
+  const shell = new THREE.Mesh(new RoundedBoxGeometry(kb.width + 0.12, 0.1, 0.36, 3, 0.03),
+    new THREE.MeshStandardMaterial({ color: 0x2a1a12, roughness: 0.55, metalness: 0.1 }));
+  shell.position.set(0, 0.05, -0.03); shell.castShadow = shell.receiveShadow = true; g.add(shell);
+  const lid = new THREE.Mesh(new RoundedBoxGeometry(kb.width + 0.12, 0.05, 0.14, 2, 0.02), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4 }));
+  lid.position.set(0, 0.125, -0.16); g.add(lid);
+  const name = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.035), new THREE.MeshBasicMaterial({ map: labelTexture('electric piano', { bg: '#1a1a1a', fg: '#d8cfa8', font: 'italic 54px Georgia, serif' }) }));
+  name.position.set(0, 0.125, -0.089); g.add(name);
+  kb.group.position.set(kb.group.position.x, 0.1, 0.06); g.add(kb.group);
+  const meters = [];
+  for (let i = 0; i < 8; i++) {
+    const m = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: i < 6 ? 0x7dff6a : 0xff3b1f, emissiveIntensity: 0 });
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.006, 0.012), m);
+    led.position.set(-0.3 + i * 0.018, 0.151, -0.16); g.add(led); meters.push(m);
+  }
+  const jack = jackOn(g, V(kb.width / 2 + 0.066, 0.05, 0.08));
+  jack.node.rotation.y = Math.PI / 2;
+  const st = stand(0.86, 0.9); st.position.y = -0.86; g.add(st);
+  return {
+    name: 'keys', group: g, jack, focus: V(0.15, 0.1, 0.06), size: 0.9,
+    hit(target, grade, power) {
+      const base = ((target?.p ?? 60) - 48) % 24;
+      for (const o of [0, 4, 7]) { const k = kb.keys[(base + o + 37) % 37]; if (k) k.press = power; }
+    },
+    idle(dt, music) {
+      for (const k of kb.keys) { k.press = Math.max(0, k.press - dt * 3); k.pivot.rotation.x = 0.07 * Math.min(1, k.press * 1.5); }
+      const lv = music.melody * 8;
+      meters.forEach((m, i) => (m.emissiveIntensity = lv > i ? 1.6 : 0.02));
+    },
+  };
+}
+
+function makeBass() {
+  const g = new THREE.Group();
+  const kb = keyboard(25, { w: 0.022, depth: 0.11 });
+  const body = new THREE.Mesh(new RoundedBoxGeometry(kb.width + 0.16, 0.07, 0.34, 3, 0.012),
+    new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.5 }));
+  body.position.y = 0.035; body.castShadow = true; g.add(body);
+  const wood = mat('wood', () => new THREE.MeshStandardMaterial({ color: 0x6b3d1e, roughness: 0.6 }));
+  for (const s of [-1, 1]) { const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.1, 0.36), wood); cheek.position.set(s * (kb.width / 2 + 0.095), 0.05, 0); g.add(cheek); }
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(kb.width + 0.15, 0.09, 0.012), new THREE.MeshStandardMaterial({ color: 0x1d1d1d, roughness: 0.4 }));
+  panel.position.set(0, 0.11, -0.16); panel.rotation.x = -0.5; g.add(panel);
+  const knobs = [];
+  for (let i = 0; i < 7; i++) {
+    const k = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.018, 16), new THREE.MeshStandardMaterial({ color: i === 3 ? 0xe8e2d0 : 0x0c0c0c, roughness: 0.4 }));
+    k.position.set(-0.23 + i * 0.075, 0.125, -0.15); k.rotation.x = -0.5; g.add(k); knobs.push(k);
+  }
+  const led = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff3b1f, emissiveIntensity: 0.2 });
+  const ledM = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), led); ledM.position.set(0.28, 0.14, -0.15); g.add(ledM);
+  kb.group.position.set(kb.group.position.x, 0.07, 0.07); g.add(kb.group);
+  const jack = jackOn(g, V(-(kb.width / 2 + 0.11), 0.05, 0.1));
+  jack.node.rotation.y = -Math.PI / 2;
+  const st = stand(0.9, 0.7); st.position.y = -0.9; g.add(st);
+  let filt = 0;
+  return {
+    name: 'bass', group: g, jack, focus: V(-0.05, 0.08, 0.05), size: 0.65,
+    hit(target, grade, power) {
+      const k = kb.keys[((target?.p ?? 40) - 36 + 48) % 25]; if (k) k.press = power;
+      filt = power; led.emissiveIntensity = 3 * power;
+    },
+    idle(dt, music) {
+      for (const k of kb.keys) { k.press = Math.max(0, k.press - dt * 3); k.pivot.rotation.x = 0.07 * Math.min(1, k.press * 1.5); }
+      filt = Math.max(0, filt - dt * 2);
+      knobs[3].rotation.y = -1 + filt * 1.6 + music.bassLevel * 0.6;
+      led.emissiveIntensity = Math.max(0.2, led.emissiveIntensity - dt * 6);
+    },
+  };
+}
+
+function makeMic() {
+  const g = new THREE.Group();
+  const metal = mat('stand', () => new THREE.MeshStandardMaterial({ color: 0x1b1b1d, metalness: 0.8, roughness: 0.45 }));
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.025, 32), metal); base.position.y = -1.48; base.castShadow = true; g.add(base);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.42, 10), metal); pole.position.y = -0.77; g.add(pole);
+  const head = new THREE.Group(); g.add(head);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.016, 0.17, 20), new THREE.MeshStandardMaterial({ color: 0x151515, metalness: 0.5, roughness: 0.4 }));
+  handle.position.y = -0.03; head.add(handle);
+  const tape = new THREE.Mesh(new THREE.CylinderGeometry(0.0235, 0.022, 0.06, 20), new THREE.MeshStandardMaterial({ color: 0xd9d2bd, roughness: 0.95 }));
+  tape.position.y = -0.04; head.add(tape);
+  const grilleMat = new THREE.MeshStandardMaterial({ color: 0x9a9a9a, metalness: 0.9, roughness: 0.35, emissive: 0xffd9a0, emissiveIntensity: 0 });
+  const grille = new THREE.Mesh(new THREE.SphereGeometry(0.034, 24, 16), grilleMat);
+  grille.position.y = 0.075; head.add(grille);
+  head.rotation.x = -0.35;
+  const onAir = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff2b1a, emissiveIntensity: 0.1 });
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.02, 0.012), onAir); lamp.position.set(0, -0.12, 0.022); g.add(lamp);
+  const jack = jackOn(g, V(0.0, -0.15, 0.03));
+  let flare = 0, wob = 0;
+  return {
+    name: 'mic', group: g, jack, focus: V(0, -0.02, 0), size: 0.45,
+    hit(target, grade, power) { flare = power; wob = 0.08 * power; onAir.emissiveIntensity = 2.5; },
+    idle(dt, music) {
+      flare = Math.max(0, flare - dt * 3.5);
+      grilleMat.emissiveIntensity = 1.6 * flare;
+      wob *= Math.exp(-dt * 6);
+      head.rotation.z = Math.sin(performance.now() / 70) * wob;
+      onAir.emissiveIntensity = Math.max(0.1 + music.voice * 0.8, onAir.emissiveIntensity - dt * 4);
+    },
+  };
+}
+
+function makeDecks() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.1, 0.36, 3, 0.012), new THREE.MeshStandardMaterial({ color: 0x1c1c1e, metalness: 0.6, roughness: 0.35 }));
+  body.position.y = 0.05; body.castShadow = true; g.add(body);
+  const platter = new THREE.Group(); platter.position.set(-0.04, 0.105, 0); g.add(platter);
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.155, 0.012, 48), new THREE.MeshStandardMaterial({ color: 0xb8b8b8, metalness: 1, roughness: 0.25 }));
+  platter.add(rim);
+  const vinyl = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.148, 0.004, 64), new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.25, metalness: 0.2 }));
+  vinyl.position.y = 0.008; platter.add(vinyl);
+  const label = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.005, 32), new THREE.MeshStandardMaterial({ color: 0xf2f0ea, roughness: 0.6 }));
+  label.position.y = 0.009; platter.add(label);
+  const dot = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.006, 0.01), new THREE.MeshStandardMaterial({ color: 0xc8211b }));
+  dot.position.set(0.025, 0.012, 0); platter.add(dot);
+  const armP = new THREE.Group(); armP.position.set(0.16, 0.13, -0.12); g.add(armP);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.24, 8), new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 1, roughness: 0.2 }));
+  arm.rotation.x = Math.PI / 2; arm.position.z = 0.12; armP.add(arm); armP.rotation.y = 0.35;
+  const strobe = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff5a2a, emissiveIntensity: 0.5 });
+  const sl = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.02, 12), strobe); sl.position.set(-0.2, 0.11, 0.15); g.add(sl);
+  const jack = jackOn(g, V(0.245, 0.05, 0.1));
+  jack.node.rotation.y = Math.PI / 2;
+  const st = stand(0.92, 0.6); st.position.y = -0.92; g.add(st);
+  let scratch = 0;
+  return {
+    name: 'decks', group: g, jack, focus: V(0.02, 0.1, 0.02), size: 0.5,
+    hit(target, grade, power) { scratch = power; strobe.emissiveIntensity = 2.5; },
+    idle(dt, music) {
+      scratch = Math.max(0, scratch - dt * 3);
+      platter.rotation.y -= dt * (music.playing ? 3.49 : 0) * (1 - scratch * 1.8);
+      strobe.emissiveIntensity = Math.max(0.5, strobe.emissiveIntensity - dt * 5);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------- world
+export function createWorld(canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x07060a);
+  scene.fog = new THREE.FogExp2(0x120c10, 0.055);
+  const camera = new THREE.PerspectiveCamera(46, 1, 0.03, 80);
+
+  // room ---------------------------------------------------------------------------------------------------------------
+  const concrete = noiseTexture(256, 92, 38, { scratch: 120, seed: 7 });
+  concrete.repeat.set(5, 3);
+  const wallM = new THREE.MeshStandardMaterial({ color: 0x8a8580, map: concrete, roughness: 0.92 });
+  const floorT = noiseTexture(256, 70, 30, { scratch: 200, seed: 3 }); floorT.repeat.set(8, 8);
+  const floorM = new THREE.MeshStandardMaterial({ color: 0x55504c, map: floorT, roughness: 0.7, metalness: 0.1 });
+  const W = 11, D = 8, H = 4.2;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorM); floor.rotation.x = -Math.PI / 2; floor.position.z = 1.2; floor.receiveShadow = true; scene.add(floor);
+  const stageM = new THREE.MeshStandardMaterial({ color: 0x1c1816, roughness: 0.55 });
+  const stage = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.36, 2.9), stageM); stage.position.set(0, 0.18, -0.6); stage.receiveShadow = true; stage.castShadow = true; scene.add(stage);
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 2.2), new THREE.MeshStandardMaterial({ map: rugTexture(), roughness: 1 }));
+  rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.362, -0.45); rug.receiveShadow = true; scene.add(rug);
+  for (const s of [-1, 1]) {
+    const side = new THREE.Mesh(new THREE.PlaneGeometry(D, H), wallM); side.position.set(s * W / 2, H / 2, 1.2); side.rotation.y = -s * Math.PI / 2; side.receiveShadow = true; scene.add(side);
+  }
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), wallM); ceil.position.set(0, H, 1.2); ceil.rotation.x = Math.PI / 2; scene.add(ceil);
+  // the back wall is a roller shutter between two concrete piers; above it, a lintel
+  const BACK = -2.15;
+  for (const s of [-1, 1]) { const pier = new THREE.Mesh(new THREE.BoxGeometry(1.3, H, 0.4), wallM); pier.position.set(s * (W / 2 - 0.65), H / 2, BACK - 0.2); scene.add(pier); }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(W, 0.7, 0.4), wallM); lintel.position.set(0, H - 0.35, BACK - 0.2); scene.add(lintel);
+  const shutterT = shutterTexture();
+  const shutterM = new THREE.MeshStandardMaterial({ map: shutterT, roughness: 0.55, metalness: 0.6, color: 0x9a968c });
+  const shutterH = H - 0.7;
+  const shutter = new THREE.Mesh(new THREE.BoxGeometry(W - 2.6, shutterH, 0.05), shutterM);
+  shutter.position.set(0, shutterH / 2, BACK - 0.05); shutter.receiveShadow = true; scene.add(shutter);
+  // the patch panel on the shutter's left pier
+  const panel = new THREE.Mesh(new RoundedBoxGeometry(1.0, 0.5, 0.1, 2, 0.02), new THREE.MeshStandardMaterial({ color: 0x202022, metalness: 0.6, roughness: 0.4 }));
+  panel.position.set(-W / 2 + 0.65, 1.9, BACK + 0.06); scene.add(panel);
+  const panelLabel = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.12), new THREE.MeshBasicMaterial({ map: labelTexture('PATCH  1 2 3 4 5', { fg: '#111', font: '60px "Permanent Marker", sans-serif', w: 768, h: 112 }) }));
+  panelLabel.position.set(panel.position.x, 2.2, BACK + 0.115); scene.add(panelLabel);
+
+  // the outside: a packed floor under strobes, lower than the stage --------------------------------------------------
+  const outside = new THREE.Group(); scene.add(outside);
+  const pit = new THREE.Mesh(new THREE.PlaneGeometry(40, 30), new THREE.MeshStandardMaterial({ color: 0x0b0a0c, roughness: 0.4, metalness: 0.4 }));
+  pit.rotation.x = -Math.PI / 2; pit.position.set(0, -0.9, -17); outside.add(pit);
+  const crowdN = 340;
+  const body = new THREE.CapsuleGeometry(0.2, 0.75, 4, 10);
+  const crowdM = new THREE.MeshStandardMaterial({ color: 0x151317, roughness: 0.8 });
+  const crowd = new THREE.InstancedMesh(body, crowdM, crowdN);
+  const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.14, 12, 10), crowdM, crowdN);
+  const phones = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.08, 0.14), new THREE.MeshBasicMaterial({ color: 0xdfe9ff }), crowdN);
+  const people = [];
+  let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < crowdN; i++) {
+    const x = (rnd() - 0.5) * 16, z = -3.2 - rnd() * 16;
+    people.push({ x, z, ph: rnd() * Math.PI * 2, amp: 0.08 + rnd() * 0.16, phone: rnd() < 0.18, arms: rnd() < 0.35 });
+  }
+  outside.add(crowd, heads, phones);
+  const strobes = [];
+  for (let i = 0; i < 6; i++) {
+    const sp = new THREE.SpotLight(i % 2 ? 0xffffff : 0xff2b1a, 0, 30, 0.35, 0.6, 1.2);
+    sp.position.set(-7 + i * 2.8, 6, -14); sp.target.position.set(-3 + i * 1.2, -0.9, -6);
+    outside.add(sp, sp.target); strobes.push(sp);
+  }
+  const beams = [];
+  const beamG = new THREE.ConeGeometry(1.6, 9, 24, 1, true); beamG.translate(0, -4.5, 0);
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.MeshBasicMaterial({ color: i % 2 ? 0xffffff : 0xff3b1f, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const b = new THREE.Mesh(beamG, m); b.position.set(-7 + i * 2.8, 6, -14); b.lookAt(-3 + i * 1.2, -0.9, -6); b.rotateX(-Math.PI / 2);
+    outside.add(b); beams.push(m);
+  }
+
+  // lights inside -------------------------------------------------------------------------------------------------------
+  const ambient = new THREE.HemisphereLight(0x3a2c2a, 0x0a0808, 0.55); scene.add(ambient);
+  const key = new THREE.SpotLight(C.tungsten, 26, 12, 0.75, 0.5, 1.4);
+  key.position.set(1.2, 3.9, 2.0); key.target.position.set(0, 0.8, -0.4); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0004;
+  scene.add(key, key.target);
+  const bulbs = [];
+  for (const [x, z] of [[-2.6, -0.2], [0.2, 0.6], [2.8, -0.4]]) {
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 1.2, 6), new THREE.MeshBasicMaterial({ color: 0x111111 })); cord.position.set(x, H - 0.6, z); scene.add(cord);
+    const bm = new THREE.MeshStandardMaterial({ color: 0xffe0b0, emissive: 0xffa040, emissiveIntensity: 2 });
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 12), bm); bulb.position.set(x, H - 1.25, z); scene.add(bulb);
+    const pl = new THREE.PointLight(C.tungsten, 3.2, 5.5, 1.6); pl.position.copy(bulb.position); scene.add(pl);
+    bulbs.push({ m: bm, l: pl });
+  }
+  const neonM = new THREE.MeshStandardMaterial({ color: 0x0a2008, emissive: C.neon, emissiveIntensity: 1.2 });
+  const neon = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.6, 12), neonM); neon.rotation.z = Math.PI / 2; neon.position.set(0, 3.35, BACK + 0.05); scene.add(neon);
+  const neonL = new THREE.PointLight(C.neon, 2.0, 6, 1.5); neonL.position.set(0, 3.2, BACK + 0.4); scene.add(neonL);
+  const emergency = new THREE.PointLight(C.emergency, 1.4, 9, 1.4); emergency.position.set(W / 2 - 0.4, 3.4, 2.6); scene.add(emergency);
+  const emM = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: C.emergency, emissiveIntensity: 2.2 });
+  const emBox = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.08), emM); emBox.position.set(W / 2 - 0.05, 3.4, 2.6); scene.add(emBox);
+  const wash = new THREE.PointLight(0xff3060, 0, 12, 1.2); wash.position.set(0, 2.6, -1.2); scene.add(wash);
+
+  // instruments -----------------------------------------------------------------------------------------------------------
+  const STAGE_Y = 0.36;
+  const inst = {
+    bass: makeBass(), pads: makePads(), mic: makeMic(), keys: makeKeys(), decks: makeDecks(),
+  };
+  const spots = {
+    bass: { p: V(-2.55, STAGE_Y + 0.9, -0.55), ry: 0.28 },
+    pads: { p: V(-1.0, STAGE_Y + 0.92, -0.3), ry: 0.1 },
+    mic: { p: V(0.35, STAGE_Y + 1.5, 0.35), ry: 0 },
+    keys: { p: V(1.55, STAGE_Y + 0.86, -0.35), ry: -0.12 },
+    decks: { p: V(3.2, STAGE_Y + 0.92, -0.75), ry: -0.35 },
+  };
+  for (const [n, s] of Object.entries(spots)) {
+    const I = inst[n]; I.group.position.copy(s.p); I.group.rotation.y = s.ry; scene.add(I.group);
+    I.group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  }
+
+  // cables: from the patch panel, down the wall, across the stage, up to each jack ----------------------------------
+  scene.updateMatrixWorld(true);
+  const cableM = new THREE.MeshStandardMaterial({ color: 0x0d0d0f, roughness: 0.45, metalness: 0.2 });
+  const order = ['bass', 'pads', 'mic', 'keys', 'decks'];
+  order.forEach((n, i) => {
+    const I = inst[n];
+    const jack = I.jack.node.getWorldPosition(V());
+    const out = V(1, 0, 0).applyQuaternion(I.jack.node.getWorldQuaternion(new THREE.Quaternion())).multiplyScalar(-1);
+    const dirOut = V(0, 0, 1).applyQuaternion(I.jack.node.getWorldQuaternion(new THREE.Quaternion()));
+    const start = V(panel.position.x - 0.36 + i * 0.18, 1.72, BACK + 0.12);
+    const floorY = STAGE_Y + 0.012;
+    const foot = V(jack.x + dirOut.x * 0.5 + (i - 2) * 0.05, floorY, jack.z + 0.55 + dirOut.z * 0.3);
+    const pts = [
+      start,
+      V(start.x + 0.05, 0.9, BACK + 0.16),
+      V(start.x + 0.25, floorY, BACK + 0.5),
+      V((start.x + foot.x) / 2, floorY, (BACK + 0.6 + foot.z) / 2 + 0.2 * Math.sin(i * 2)),
+      V(foot.x, floorY, foot.z),
+      V(foot.x * 0.6 + jack.x * 0.4 + dirOut.x * 0.25, floorY + 0.06, foot.z * 0.55 + jack.z * 0.45 + dirOut.z * 0.25),
+      V(jack.x + dirOut.x * 0.32, jack.y - 0.35, jack.z + dirOut.z * 0.32 + 0.05),
+      V(jack.x + dirOut.x * 0.11, jack.y - 0.02, jack.z + dirOut.z * 0.11),
+      jack.clone().add(dirOut.clone().multiplyScalar(0.06)),
+    ];
+    void out;
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.5);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 220, 0.011, 8, false), cableM);
+    tube.castShadow = true; scene.add(tube);
+    const len = curve.getLength();
+    I.cable = { curve, len, runFrom: Math.max(0, 1 - 2.7 / len) };
+    I.jackWorld = jack;
+  });
+
+  // pulses: a light travelling the last metres of a cable, landing in the jack on its press -------------------------
+  const pulseG = new THREE.SphereGeometry(0.03, 16, 12);
+  const glowT = glowTexture();
+  const pool = [];
+  for (let i = 0; i < 24; i++) {
+    const m = new THREE.MeshBasicMaterial({ color: C.pulse });
+    const s = new THREE.Mesh(pulseG, m);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowT, color: C.jack, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    halo.scale.setScalar(0.16); s.add(halo);
+    const trail = [];
+    for (let k = 0; k < 5; k++) { const tm = new THREE.Mesh(pulseG, new THREE.MeshBasicMaterial({ color: C.jack, transparent: true, opacity: 0.5 - k * 0.09 })); tm.scale.setScalar(0.8 - k * 0.13); scene.add(tm); trail.push(tm); }
+    s.visible = false; scene.add(s);
+    pool.push({ s, m, halo, trail, fall: null });
+  }
+
+  // sparks for hits and misses -------------------------------------------------------------------------------------------
+  const sparkN = 400;
+  const sparkPos = new Float32Array(sparkN * 3), sparkCol = new Float32Array(sparkN * 3);
+  const sparkG = new THREE.BufferGeometry(); sparkG.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3)); sparkG.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+  const sparks = new THREE.Points(sparkG, new THREE.PointsMaterial({ size: 0.022, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, map: glowT }));
+  sparks.frustumCulled = false; scene.add(sparks);
+  const sparkState = Array.from({ length: sparkN }, () => ({ life: 0, v: V(), c: new THREE.Color() }));
+  let sparkHead = 0;
+  function burst(at, color, n, speed) {
+    const c = new THREE.Color(color);
+    for (let i = 0; i < n; i++) {
+      const s = sparkState[sparkHead]; const j = sparkHead * 3; sparkHead = (sparkHead + 1) % sparkN;
+      s.life = 0.35 + Math.random() * 0.35;
+      s.v.set(Math.random() - 0.5, Math.random() * 0.9 - 0.1, Math.random() - 0.5).normalize().multiplyScalar(speed * (0.4 + Math.random()));
+      sparkPos[j] = at.x; sparkPos[j + 1] = at.y; sparkPos[j + 2] = at.z; s.c.copy(c);
+    }
+  }
+
+  // post ----------------------------------------------------------------------------------------------------------------
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.55, 0.5, 0.82); composer.addPass(bloom);
+  const grain = new ShaderPass({
+    uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uRed: { value: 0 }, uAmount: { value: 0.055 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform float uRed; uniform float uAmount; varying vec2 vUv;
+      float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))+uTime*7.0)*43758.5453); }
+      void main(){ vec4 c=texture2D(tDiffuse,vUv); float n=h(vUv*vec2(1280.0,720.0))-0.5; c.rgb+=n*uAmount;
+        vec2 d=vUv-0.5; float v=smoothstep(0.85,0.25,length(d*vec2(0.9,1.1))); c.rgb*=mix(0.62,1.0,v);
+        float e=smoothstep(0.32,0.62,length(d)); c.rgb=mix(c.rgb, vec3(0.9,0.05,0.02), e*uRed*0.55);
+        gl_FragColor=c; }`,
+  });
+  composer.addPass(grain);
+  composer.addPass(new OutputPass());
+
+  // camera director -----------------------------------------------------------------------------------------------------
+  const cam = { from: null, to: null, t0: 0, dur: 0.45, kick: 0, shake: 0, fovPunch: 0 };
+  function framing(kind, I, k, aspect) {
+    const f = I.group.localToWorld(I.focus.clone());
+    const j = I.jackWorld;
+    const mid = f.clone().lerp(j, 0.45);
+    const portrait = aspect < 1;
+    const far = (portrait ? 1.25 : 0.95) * (0.9 + I.size);
+    const side = Math.sign(j.x - f.x) || 1;
+    const drift = (k - 0.5) * 0.12;
+    switch (kind) {
+      case 'close': return { pos: V(mid.x + 0.15 * side + drift, mid.y + 0.45 * far, mid.z + 1.0 * far), look: mid.clone().add(V(0, -0.06, 0)) };
+      case 'side': return { pos: V(j.x + side * 1.05 * far, j.y + 0.2 * far, j.z + 0.55 * far + drift), look: mid.clone().add(V(0, -0.1, 0)) };
+      case 'low': return { pos: V(mid.x - 0.4 * side + drift, STAGE_Y + 0.25, mid.z + 1.25 * far), look: mid.clone().add(V(0, 0.08, 0)) };
+      case 'top': return { pos: V(mid.x + 0.02, mid.y + 1.45 * far + drift * 0.5, mid.z + 0.45 * far), look: mid.clone().add(V(0, 0, -0.02)) };
+      case 'rise': { const u = ease(clamp01(k)); return { pos: V(mid.x * (1 - u), mid.y + 0.5 + u * 3.0, mid.z + 1.3 - u * 0.3), look: V(mid.x * (1 - u), STAGE_Y + 0.2, mid.z - u * 0.9) }; }
+      case 'drop': { const u = ease(clamp01(k * 1.6)); return { pos: V(mid.x + 0.6 - u * 0.3, mid.y + 0.75 + u * 0.25, mid.z + 1.6 + u * 0.7), look: V(mid.x * 0.8, mid.y - 0.05, mid.z - 1.4 - u * 1.2) }; }
+      case 'wide': default: return { pos: V(0.4, 2.2, 5.4), look: V(0, 1.0, -1.0) };
+    }
+  }
+  function placeCamera(kind, I, k, now) {
+    const want = framing(kind, I, k, camera.aspect);
+    if (!cam.to || cam.kind !== kind || cam.inst !== I.name) {
+      cam.from = cam.to ? { pos: camera.position.clone(), look: cam.look.clone() } : null;
+      cam.t0 = now; cam.kind = kind; cam.inst = I.name;
+    }
+    cam.to = want;
+    const u = cam.from ? ease(clamp01((now - cam.t0) / cam.dur)) : 1;
+    const pos = cam.from ? cam.from.pos.clone().lerp(want.pos, u) : want.pos.clone();
+    const look = cam.from ? cam.from.look.clone().lerp(want.look, u) : want.look.clone();
+    if (cam.shake > 0) { pos.x += (Math.random() - 0.5) * cam.shake; pos.y += (Math.random() - 0.5) * cam.shake; }
+    camera.position.copy(pos); cam.look = look; camera.lookAt(look);
+    camera.fov = 46 * (1 - cam.fovPunch); camera.updateProjectionMatrix();
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------------
+  const state = { open: 0, openTarget: 0, streak: 0, dark: 0, hue: 0, outcomes: new Map() };
+  function resize() {
+    const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
+    renderer.setSize(w, h, false); composer.setSize(w, h);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+  }
+  resize(); window.addEventListener('resize', resize);
+
+  const dummy = new THREE.Object3D();
+  const red = new THREE.Color(C.miss), jackCol = new THREE.Color(C.jack), white = new THREE.Color(C.pulse);
+
+  return {
+    THREE, renderer, scene, camera, inst,
+    resize,
+    jackScreen(name) { const p = inst[name].jackWorld.clone().project(camera); return { x: (p.x + 1) / 2, y: (1 - p.y) / 2 }; },
+    hit(target, grade, name) {
+      const I = inst[name]; const power = grade === 'perfect' ? 1 : grade === 'good' ? 0.72 : 0.45;
+      I.hit(target, grade, power);
+      I.jack.lamp.emissive.copy(jackCol); I.jack.lamp.emissiveIntensity = 5 * power;
+      burst(I.jackWorld, grade === 'perfect' ? 0xfff0c0 : grade === 'good' ? C.jack : 0xb08a60, Math.round(40 * power), 1.6 * power);
+      state.outcomes.set(target?.id, 'hit');
+      if (grade === 'perfect') cam.fovPunch = 0.045; else if (grade === 'good') cam.fovPunch = 0.028;
+    },
+    miss(target, name) {
+      const I = inst[name];
+      I.jack.lamp.emissive.copy(red); I.jack.lamp.emissiveIntensity = 4;
+      burst(I.jackWorld, C.miss, 14, 0.5);
+      state.outcomes.set(target?.id, 'miss');
+      cam.shake = 0.035;
+    },
+    empty(name) { const I = inst[name]; I.hit(null, 'ok', 0.25); burst(I.jackWorld, 0x885533, 5, 0.3); },
+    setStreak(n) { state.streak = n; },
+    reset() { state.outcomes.clear(); state.streak = 0; },
+    // frame: t (song seconds), dt (seconds), music (levels), plan (current shot), targets in view
+    frame({ t, dt, now, music, shot, shotK, inView, health, frozen }) {
+      if (!frozen) {
+        // the music moves the room
+        const sec = music.section;
+        state.openTarget = sec === 'drop' || sec === 'chorus' ? 1 : 0;
+        state.open += (state.openTarget - state.open) * Math.min(1, dt * (state.openTarget ? 2.2 : 0.8));
+        shutter.position.y = shutterH / 2 + state.open * (shutterH - 0.1);
+        outside.visible = state.open > 0.02;
+        const dark = sec === 'breakdown' ? 0.7 : sec === 'build' ? 0.35 : sec === 'outro' ? 0.6 : 0;
+        state.dark += (dark - state.dark) * Math.min(1, dt * 1.5);
+        const life = 1 - state.dark;
+        key.intensity = 24 * life + 12 * music.kick * life;
+        for (const b of bulbs) { b.l.intensity = (2.4 + 2.4 * music.kick) * (0.35 + 0.65 * life); b.m.emissiveIntensity = 1.2 + 2 * music.kick; }
+        const streakGlow = Math.min(1, state.streak / 30);
+        neonM.emissiveIntensity = 0.6 + 1.8 * streakGlow + 0.8 * music.hat; neonL.intensity = 1 + 3 * streakGlow;
+        emergency.intensity = 1 + (sec === 'build' ? 2.5 * (0.5 + 0.5 * Math.sin(now * 6)) : 0);
+        state.hue += ((music.chordHue ?? state.hue) - state.hue) * Math.min(1, dt * 2);
+        wash.color.setHSL(state.hue, 0.8, 0.5); wash.intensity = (1.2 + 3 * music.kick) * state.open + 0.6 * streakGlow;
+        strobes.forEach((s, i) => { s.intensity = state.open * (i % 2 ? 60 * music.kick : 30 + 50 * music.snare); });
+        beams.forEach((m, i) => { m.opacity = state.open * (0.05 + (i % 2 ? 0.12 * music.kick : 0.08 * music.hat)); });
+        crowdM.color.setRGB(0.06 + 0.05 * music.kick * state.open, 0.05, 0.07);
+        for (let i = 0; i < people.length; i++) {
+          const p = people[i];
+          const bounce = Math.abs(Math.sin(music.beatPhase * Math.PI + p.ph * 0.15)) * p.amp * (0.4 + music.energy) * (0.3 + 0.7 * state.open);
+          dummy.position.set(p.x, -0.9 + 0.58 + bounce, p.z); dummy.rotation.set(0, 0, Math.sin(now + p.ph) * 0.05); dummy.updateMatrix();
+          crowd.setMatrixAt(i, dummy.matrix);
+          dummy.position.y += 0.6; dummy.updateMatrix(); heads.setMatrixAt(i, dummy.matrix);
+          if (p.phone) { dummy.position.set(p.x + 0.12, -0.9 + 1.55 + bounce + (p.arms ? 0.25 : 0), p.z + 0.15); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); }
+          else { dummy.position.set(0, -50, 0); dummy.updateMatrix(); }
+          phones.setMatrixAt(i, dummy.matrix);
+        }
+        crowd.instanceMatrix.needsUpdate = heads.instanceMatrix.needsUpdate = phones.instanceMatrix.needsUpdate = true;
+        for (const I of Object.values(inst)) {
+          I.idle(dt, music);
+          const L = I.jack.lamp; L.emissiveIntensity = Math.max(0.6, L.emissiveIntensity - dt * 9);
+          if (L.emissiveIntensity <= 0.61) L.emissive.copy(jackCol);
+        }
+        // sparks
+        for (let i = 0; i < sparkN; i++) {
+          const s = sparkState[i], j = i * 3;
+          if (s.life > 0) { s.life -= dt; s.v.y -= dt * 2.5; sparkPos[j] += s.v.x * dt; sparkPos[j + 1] += s.v.y * dt; sparkPos[j + 2] += s.v.z * dt; const a = Math.max(0, s.life * 2.2); sparkCol[j] = s.c.r * a; sparkCol[j + 1] = s.c.g * a; sparkCol[j + 2] = s.c.b * a; }
+          else { sparkCol[j] = sparkCol[j + 1] = sparkCol[j + 2] = 0; }
+        }
+        sparkG.attributes.position.needsUpdate = sparkG.attributes.color.needsUpdate = true;
+        cam.shake = Math.max(0, cam.shake - dt * 0.25);
+        cam.fovPunch = Math.max(0, cam.fovPunch - dt * 0.25);
+        grain.uniforms.uTime.value = now;
+        grain.uniforms.uRed.value = health < 0.3 ? 0.5 + 0.5 * Math.sin(music.beatPhase * Math.PI * 2) : 0;
+      }
+
+      // pulses
+      let used = 0;
+      for (const a of inView) {
+        const I = inst[a.target.inst || shot.inst];
+        if (!I?.cable || used >= pool.length) continue;
+        const P = pool[used++];
+        const outcome = state.outcomes.get(a.target.id);
+        if (outcome === 'hit') { P.s.visible = false; P.trail.forEach((x) => (x.visible = false)); continue; }
+        const { curve, runFrom } = I.cable;
+        const u = Math.max(0, Math.min(1, a.u));
+        const at = curve.getPointAt(runFrom + (1 - runFrom) * u);
+        const dead = outcome === 'miss';
+        if (dead) { const f = Math.max(0, a.dt - 0.15); at.y -= 1.6 * f * f + 0.4 * f; at.x += 0.2 * f; P.m.color.copy(red); P.halo.material.color.copy(red); }
+        else { P.m.color.copy(white); P.halo.material.color.copy(jackCol); }
+        P.s.position.copy(at); P.s.visible = true;
+        const big = (a.target.big ? 1.35 : 1) * Math.max(1, camera.position.distanceTo(at) / 1.4);
+        P.s.scale.setScalar(big * (0.8 + 0.5 * u));
+        P.halo.scale.setScalar((0.12 + 0.14 * u * u) * big);
+        P.trail.forEach((x, k) => {
+          const uu = Math.max(0, u - (k + 1) * 0.022);
+          x.position.copy(curve.getPointAt(runFrom + (1 - runFrom) * uu)); x.visible = !dead && uu > 0; x.material.color.copy(jackCol); x.scale.setScalar((0.8 - k * 0.13) * big);
+        });
+      }
+      for (let i = used; i < pool.length; i++) { pool[i].s.visible = false; pool[i].trail.forEach((x) => (x.visible = false)); }
+
+      placeCamera(shot.kind, inst[shot.inst] || inst.pads, shotK, now);
+      composer.render();
+    },
+  };
+}
+
+function rugTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
+  g.fillStyle = '#e8e1cf'; g.fillRect(0, 0, 512, 512);
+  let s = 5; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 90; i++) {
+    g.fillStyle = ['#f08a1c', '#1b1b1b', '#f2c21b'][i % 3];
+    g.beginPath(); const x = r() * 512, y = r() * 512, rad = 12 + r() * 30;
+    for (let k = 0; k < 9; k++) { const a = (k / 9) * Math.PI * 2, rr = rad * (0.6 + r() * 0.6); g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+    g.closePath(); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 1); return t;
+}
+
+function shutterTexture() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 256; const g = c.getContext('2d');
+  for (let y = 0; y < 256; y += 16) {
+    const gr = g.createLinearGradient(0, y, 0, y + 16); gr.addColorStop(0, '#d6d2c8'); gr.addColorStop(0.5, '#8d8a82'); gr.addColorStop(1, '#3a3834');
+    g.fillStyle = gr; g.fillRect(0, y, 64, 16);
+  }
+  g.fillStyle = 'rgba(120,60,20,0.25)'; for (let i = 0; i < 30; i++) g.fillRect(Math.random() * 64, Math.random() * 256, 2 + Math.random() * 6, 1 + Math.random() * 3);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(12, 3); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+function glowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.3, 'rgba(255,255,255,0.5)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}

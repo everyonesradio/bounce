@@ -1,0 +1,28 @@
+{
+  "name": "bounce",
+  "version": "1.0.0",
+  "description": "Play 3D instruments in your browser, make a song and send it to someone. Anyone can make music, with no lessons and nothing to install.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/everyonesradio/bounce.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/everyonesradio/bounce/issues"
+  },
+  "homepage": "https://github.com/everyonesradio/bounce#readme",
+  "dependencies": {
+    "motion": "^11.18.2",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.2"
+  },
+  "type": "module"
+}
