@@ -135,7 +135,7 @@ async function boot() {
   // how shut the hall is: closed for the walk, opening over its last stretch (share of the chapter, never a second)
   function muffle(t) {
     const k = enterEnd > 0 ? Math.max(0, Math.min(1, t / enterEnd)) : 1;
-    const open = k < 0.62 ? 0 : Math.min(1, (k - 0.62) / 0.34);
+    const open = k < 0.68 ? 0 : Math.min(1, (k - 0.68) / 0.3);
     const hz = 320 * Math.pow(20000 / 320, open * open * (3 - 2 * open));
     hall.frequency.setTargetAtTime(hz, ctx.currentTime, 0.06);
   }

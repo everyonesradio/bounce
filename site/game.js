@@ -532,6 +532,15 @@ function createWorld(canvas2) {
   const stageGlow = new THREE.PointLight(16754784, 7, 9, 1.4);
   stageGlow.position.set(0, 1.8, 1);
   scene.add(stageGlow);
+  for (const fx of [-2.6, 0.3, 3]) {
+    const fl = new THREE.SpotLight(16763024, 9, 5, 0.9, 0.7, 1.5);
+    fl.position.set(fx, 0.42, 0.95);
+    fl.target.position.set(fx * 1.05, 1.3, -0.7);
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.1, 12), new THREE.MeshStandardMaterial({ color: 1118481, emissive: 16756848, emissiveIntensity: 0.6 }));
+    can.position.set(fx, 0.41, 0.97);
+    can.rotation.x = 0.6;
+    scene.add(fl, fl.target, can);
+  }
   const strobes = [];
   for (let i = 0; i < 6; i++) {
     const sp = new THREE.SpotLight(i % 2 ? 16777215 : 16722714, 0, 30, 0.35, 0.6, 1.2);
@@ -738,12 +747,14 @@ function createWorld(canvas2) {
         return { pos: V(mid.x + 0.6 - u * 0.3, mid.y + 0.75 + u * 0.25, mid.z + 1.6 + u * 0.7), look: V(mid.x * 0.8, mid.y - 0.05, mid.z - 1.4 - u * 1.2) };
       }
       case "enter": {
-        const bp = lastMusic.beatPhase || 0, w = clamp01(k / 0.7), r = clamp01((k - 0.7) / 0.3);
-        const z = 7.7 - 5.9 * ease(w), x = aisleX(z), step = Math.abs(Math.sin(Math.PI * bp));
-        const walk = { pos: V(x + 0.03 * Math.sin(Math.PI * (bp + (lastMusic.beatIndex || 0))), 1.6 - 0.045 * step, z), look: V(x * 0.55, 1.3 - 0.12 * w, -0.6) };
+        const bp = lastMusic.beatPhase || 0, w = clamp01((k - 0.42) / 0.36), r = clamp01((k - 0.78) / 0.22);
+        const z = 7.7 - 5.9 * (0.65 * w + 0.35 * ease(w)), x = aisleX(z), step = Math.abs(Math.sin(Math.PI * bp));
+        const still = 1 - clamp01(w * 4);
+        const look0 = V(x * 0.55 + 0.35 * Math.sin(k * 7) * still, 1.3 - 0.12 * w, -0.6);
+        const walk = { pos: V(x + 0.03 * Math.sin(Math.PI * (bp + (lastMusic.beatIndex || 0))), 1.6 - 0.045 * step * (1 - still) - 0.015 * step * still, z), look: look0 };
         if (r <= 0) return { ...walk, fov: 50 };
-        const e = ease(r), px = x + (2.3 - x) * e;
-        return { pos: V(px, 1.6 + 0.15 * e, z + (1.3 - z) * Math.min(1, e * 2)), look: V(x * 0.55 + (3.2 - x * 0.55) * e, 1.2 - 0.08 * e, -0.6), fov: 50 + 8 * Math.sin(Math.PI * e) };
+        const e = ease(r), px = x + (1.2 - x) * e;
+        return { pos: V(px, 1.6 + 0.25 * e, z + (1.3 - z) * Math.min(1, e * 2)), look: V(x * 0.55 + (1.9 - x * 0.55) * e, 1.2 - 0.06 * e, -0.6), fov: 50 + 8 * Math.sin(Math.PI * e) };
       }
       case "wide":
       default:
@@ -1596,7 +1607,7 @@ async function boot() {
   }
   function muffle(t) {
     const k = enterEnd > 0 ? Math.max(0, Math.min(1, t / enterEnd)) : 1;
-    const open = k < 0.62 ? 0 : Math.min(1, (k - 0.62) / 0.34);
+    const open = k < 0.68 ? 0 : Math.min(1, (k - 0.68) / 0.3);
     const hz = 320 * Math.pow(2e4 / 320, open * open * (3 - 2 * open));
     hall.frequency.setTargetAtTime(hz, ctx.currentTime, 0.06);
   }

@@ -370,6 +370,12 @@ export function createWorld(canvas) {
   for (const m of [frontBody, frontHead]) m.castShadow = true;
   scene.add(frontBody, frontHead, frontPhone);
   const stageGlow = new THREE.PointLight(0xffa860, 7, 9, 1.4); stageGlow.position.set(0, 1.8, 1.0); scene.add(stageGlow);
+  // footlights along the stage's front edge: the instruments read from the floor
+  for (const fx of [-2.6, 0.3, 3.0]) {
+    const fl = new THREE.SpotLight(0xffc890, 9, 5, 0.9, 0.7, 1.5); fl.position.set(fx, 0.42, 0.95); fl.target.position.set(fx * 1.05, 1.3, -0.7);
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.1, 12), new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xffb070, emissiveIntensity: 0.6 }));
+    can.position.set(fx, 0.41, 0.97); can.rotation.x = 0.6; scene.add(fl, fl.target, can);
+  }
   const strobes = [];
   for (let i = 0; i < 6; i++) {
     const sp = new THREE.SpotLight(i % 2 ? 0xffffff : 0xff2b1a, 0, 30, 0.35, 0.6, 1.2);
@@ -524,13 +530,15 @@ export function createWorld(canvas) {
       case 'drop': { const u = ease(clamp01(k * 1.6)); return { pos: V(mid.x + 0.6 - u * 0.3, mid.y + 0.75 + u * 0.25, mid.z + 1.6 + u * 0.7), look: V(mid.x * 0.8, mid.y - 0.05, mid.z - 1.4 - u * 1.2) }; }
       case 'enter': {
         // walk in through the crowd at head height, a step on every beat, then stand at the front and look along the stage
-        const bp = lastMusic.beatPhase || 0, w = clamp01(k / 0.7), r = clamp01((k - 0.7) / 0.3);
-        const z = 7.7 - 5.9 * ease(w), x = aisleX(z), step = Math.abs(Math.sin(Math.PI * bp));
-        const walk = { pos: V(x + 0.03 * Math.sin(Math.PI * (bp + (lastMusic.beatIndex || 0))), 1.6 - 0.045 * step, z), look: V(x * 0.55, 1.3 - 0.12 * w, -0.6) };
+        const bp = lastMusic.beatPhase || 0, w = clamp01((k - 0.42) / 0.36), r = clamp01((k - 0.78) / 0.22); // stand at the back, walk the aisle, then the front
+        const z = 7.7 - 5.9 * (0.65 * w + 0.35 * ease(w)), x = aisleX(z), step = Math.abs(Math.sin(Math.PI * bp));
+        const still = 1 - clamp01(w * 4); // at the back you only sway; once walking, a step on every beat
+        const look0 = V(x * 0.55 + 0.35 * Math.sin(k * 7) * still, 1.3 - 0.12 * w, -0.6);
+        const walk = { pos: V(x + 0.03 * Math.sin(Math.PI * (bp + (lastMusic.beatIndex || 0))), 1.6 - 0.045 * step * (1 - still) - 0.015 * step * still, z), look: look0 };
         if (r <= 0) return { ...walk, fov: 50 };
         // the front: step into the gap between the crowd and the stage, then look along it, bass to decks
-        const e = ease(r), px = x + (2.3 - x) * e;
-        return { pos: V(px, 1.6 + 0.15 * e, z + (1.3 - z) * Math.min(1, e * 2)), look: V(x * 0.55 + (3.2 - x * 0.55) * e, 1.2 - 0.08 * e, -0.6), fov: 50 + 8 * Math.sin(Math.PI * e) };
+        const e = ease(r), px = x + (1.2 - x) * e;
+        return { pos: V(px, 1.6 + 0.25 * e, z + (1.3 - z) * Math.min(1, e * 2)), look: V(x * 0.55 + (1.9 - x * 0.55) * e, 1.2 - 0.06 * e, -0.6), fov: 50 + 8 * Math.sin(Math.PI * e) };
       }
       case 'wide': default: return { pos: V(0.4, 2.2, 5.4), look: V(0, 1.0, -1.0) };
     }
