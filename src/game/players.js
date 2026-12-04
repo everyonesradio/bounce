@@ -282,7 +282,7 @@ export function createBand({ scene, inst, spots, stageY }) {
     const frame = new THREE.Group(); frame.position.copy(sp.p); frame.rotation.y = sp.ry; scene.add(frame);
     const P = person(LOOKS[name]());
     P.root.position.set(STANDS[name][0], stageY - sp.p.y, STANDS[name][1]); frame.add(P.root);
-    players[name] = { P, frame, strike: 0, hitL: 0, hitR: 0, flinch: 0, windup: 0, gesture: 0, aimL: V(), aimR: V(), homeL: V(), homeR: V(), ph: Math.random() * 6 };
+    players[name] = { P, frame, strike: 0, hitL: 0, hitR: 0, flinch: 0, windup: 0, gesture: 0, land: 0, cueL: null, cueR: null, side: '', aimL: V(), aimR: V(), homeL: V(), homeR: V(), ph: Math.random() * 6 };
   }
   scene.updateMatrixWorld(true);
   const local = (name, w) => players[name].P.root.worldToLocal(w.clone());
@@ -314,9 +314,13 @@ export function createBand({ scene, inst, spots, stageY }) {
 
     if (name === 'pads' || name === 'keys') {
       const hover = name === 'pads' ? 0.055 : 0.035, touch = name === 'pads' ? 0.028 : 0.03;
-      pl.aimL.lerp(pl.homeL, Math.min(1, dt * (pl.hitL < 0.2 ? 2.5 : 0))); pl.aimR.lerp(pl.homeR, Math.min(1, dt * (pl.hitR < 0.2 ? 2.5 : 0)));
-      p.handL = pl.aimL.clone().add(V(0, touch + (hover + lift) * (1 - pl.hitL), 0)).add(away);
-      p.handR = pl.aimR.clone().add(V(0, touch + (hover + lift) * (1 - pl.hitR), 0)).add(away);
+      if (pl.cueL) pl.aimL.lerp(pl.cueL, Math.min(1, dt * 14)); else pl.aimL.lerp(pl.homeL, Math.min(1, dt * (pl.hitL < 0.2 ? 2.5 : 0)));
+      if (pl.cueR) pl.aimR.lerp(pl.cueR, Math.min(1, dt * 14)); else pl.aimR.lerp(pl.homeR, Math.min(1, dt * (pl.hitR < 0.2 ? 2.5 : 0)));
+      // the cued hand lifts over its spot and comes down on it exactly on the beat the press is due
+      const upL = pl.side === 'L' ? lift : 0, upR = pl.side === 'R' ? lift : 0;
+      const dnL = Math.max(pl.hitL, pl.side === 'L' || pl.side === 'LR' ? pl.land : 0), dnR = Math.max(pl.hitR, pl.side === 'R' || pl.side === 'LR' ? pl.land : 0);
+      p.handL = pl.aimL.clone().add(V(0, touch + (hover + (pl.side === 'LR' ? lift : upL)) * (1 - dnL), 0)).add(away);
+      p.handR = pl.aimR.clone().add(V(0, touch + (hover + (pl.side === 'LR' ? lift : upR)) * (1 - dnR), 0)).add(away);
       p.lean = 0.2 + 0.05 * Math.max(pl.hitL, pl.hitR); p.twist = 0.08 * (pl.hitR - pl.hitL);
       if (name === 'keys') p.sway = sway * 1.5;
     } else if (name === 'bass') {
@@ -324,7 +328,8 @@ export function createBand({ scene, inst, spots, stageY }) {
       p.handL = local('bass', B.fretWorld(T)).add(V(0, 0, 0.02)).add(away);
       const pick = local('bass', B.pluckWorld(T));
       const sw = pl.strike;
-      p.handR = pick.add(V(0.01, 0.015 - 0.03 * sw, 0.05 + 0.04 * pl.windup - 0.035 * sw)).add(away);
+      const dn = Math.max(sw, pl.land);
+      p.handR = pick.add(V(0.01, 0.015 - 0.03 * dn, 0.05 + 0.04 * pl.windup * (1 - pl.land) - 0.035 * dn)).add(away);
       p.lean = 0.16 + 0.06 * sw; p.nod = 0.18 * dipK + 0.16 * sw - 0.15 * fl; p.sway = sway * 1.4;
     } else if (name === 'mic') {
       p.handR = local('mic', inst.mic.handleWorld(T)).add(V(0, -0.01, -0.025));
@@ -337,7 +342,7 @@ export function createBand({ scene, inst, spots, stageY }) {
     } else if (name === 'decks') {
       const plat = local('decks', inst.decks.platterWorld(T));
       const scr = Math.sin(now * 24) * 0.045 * pl.strike;
-      p.handL = plat.add(V(0.05 + scr, 0.035 + 0.03 * (1 - pl.strike) + lift * 0.5, -0.07)).add(away);
+      p.handL = plat.add(V(0.05 + scr, 0.035 + (0.03 + lift * 0.6) * (1 - Math.max(pl.strike, pl.land)), -0.07)).add(away);
       p.handRHead = V(-0.15 * s, 0.14 * s, 0.0);
       p.lean = 0.16 + 0.05 * pl.strike; p.nod = 0.2 * dipK + 0.1 * pl.strike - 0.15 * fl; p.tilt = 0.1;
     }
@@ -345,36 +350,61 @@ export function createBand({ scene, inst, spots, stageY }) {
     P.pose(p);
   }
 
+  // which hand plays a set of pads or keys, and where: the same plan for the cue before the press and for the press
+  function handPlan(name, idx) {
+    const pl = players[name];
+    const pts = idx.map((i) => local(name, (name === 'pads' ? inst.pads.padWorld(i, T) : inst.keys.keyWorld(i, T))));
+    if (name === 'pads' && idx.length > 1) { // a two-pad hit: both hands, one each
+      const [a, b] = pts[0].x > pts[1].x ? [pts[0], pts[1]] : [pts[1], pts[0]];
+      return { side: 'LR', L: a, R: b };
+    }
+    const c = pts.reduce((a, b) => a.add(b), V()).divideScalar(pts.length);
+    const left = name === 'pads' ? idx.filter((i) => i % 4 >= 2).length * 2 >= idx.length : c.x > (pl.homeL.x + pl.homeR.x) / 2;
+    return left ? { side: 'L', L: c } : { side: 'R', R: c };
+  }
   return {
     players,
+    // the camera's handles on a player: the head, which way they face, and their right hand side, in the world
+    anchor(name) {
+      const P = players[name]?.P; if (!P) return null;
+      const head = P.head.getWorldPosition(V());
+      const q = P.root.getWorldQuaternion(new THREE.Quaternion());
+      const fwd = V(0, 0, 1).applyQuaternion(q).setY(0).normalize(), right = V(-1, 0, 0).applyQuaternion(q).setY(0).normalize();
+      return { head, fwd, right };
+    },
     hit(name, target, grade, power) {
       const pl = players[name]; if (!pl) return;
-      pl.strike = power; pl.windup = 0;
+      pl.strike = power; pl.windup = 0; pl.land = 0;
       if (name === 'pads' || name === 'keys') {
         const idx = inst[name].pressed();
         if (!idx.length) { pl.hitR = power; return; }
-        const pts = idx.map((i) => local(name, (name === 'pads' ? inst.pads.padWorld(i, T) : inst.keys.keyWorld(i, T))));
-        const c = pts.reduce((a, b) => a.add(b), V()).divideScalar(pts.length);
-        const left = name === 'pads' ? idx.filter((i) => i % 4 >= 2).length * 2 >= idx.length : c.x > (players[name].homeL.x + players[name].homeR.x) / 2;
-        if (name === 'pads' && idx.length > 1) { // a two-pad hit: both hands, one each
-          pl.aimL.copy(pts[0].x > pts[1].x ? pts[0] : pts[1]); pl.aimR.copy(pts[0].x > pts[1].x ? pts[1] : pts[0]); pl.hitL = pl.hitR = power; return;
-        }
-        if (left) { pl.aimL.copy(c); pl.hitL = power; } else { pl.aimR.copy(c); pl.hitR = power; }
+        const h = handPlan(name, idx);
+        if (h.L) { pl.aimL.copy(h.L); pl.hitL = power; }
+        if (h.R) { pl.aimR.copy(h.R); pl.hitR = power; }
       }
     },
     miss(name) { const pl = players[name]; if (pl) pl.flinch = 1; },
-    reset() { for (const pl of Object.values(players)) { pl.strike = pl.hitL = pl.hitR = pl.flinch = pl.windup = pl.gesture = 0; } },
+    reset() { for (const pl of Object.values(players)) { pl.strike = pl.hitL = pl.hitR = pl.flinch = pl.windup = pl.gesture = pl.land = 0; pl.cueL = pl.cueR = null; pl.side = ''; } },
     update(dt, now, music, inView, outcomes, streak) {
-      const wind = {};
+      // the next press due on each instrument: u runs 0 → 1 over the four beats before it
+      const next = {};
       for (const a of inView) {
-        const n = a.target.inst; if (!n || outcomes.get(a.target.id)) continue;
-        if (a.u > 1.02) continue;
-        wind[n] = Math.max(wind[n] || 0, Math.sin(Math.PI * clamp01((a.u - 0.55) / 0.45)));
+        const n = a.target.inst; if (!n || outcomes.get(a.target.id) || a.u > 1.06) continue;
+        if (!next[n] || a.u > next[n].u) next[n] = a;
       }
       for (const [name, pl] of Object.entries(players)) {
+        const a = next[name], u = a ? a.u : 0;
+        // lift through the last beat and a half, then come down to land on the spot as the beat arrives
+        const wind = a ? Math.sin(Math.PI * clamp01((u - 0.55) / 0.4)) : 0;
+        const land = a ? clamp01((u - 0.84) / 0.16) ** 2 : 0;
         const k = Math.exp(-dt * 9);
         pl.strike *= k; pl.hitL *= k; pl.hitR *= k; pl.flinch *= Math.exp(-dt * 3.2);
-        pl.windup += ((wind[name] || 0) - pl.windup) * Math.min(1, dt * 18);
+        pl.windup += (wind - pl.windup) * Math.min(1, dt * 18);
+        pl.land = a ? land : pl.land * Math.exp(-dt * 10);
+        if ((name === 'pads' || name === 'keys') && a && u > 0.45) {
+          const h = handPlan(name, inst[name].cue(a.target));
+          pl.side = h.side; pl.cueL = h.L || null; pl.cueR = h.R || null;
+        } else if (!a) { pl.cueL = pl.cueR = null; pl.side = ''; }
         pose(name, pl, dt, now, music, streak);
       }
     },

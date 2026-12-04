@@ -361,7 +361,7 @@ function createBand({ scene, inst, spots, stageY }) {
     const P = person(LOOKS[name]());
     P.root.position.set(STANDS[name][0], stageY - sp.p.y, STANDS[name][1]);
     frame.add(P.root);
-    players[name] = { P, frame, strike: 0, hitL: 0, hitR: 0, flinch: 0, windup: 0, gesture: 0, aimL: V(), aimR: V(), homeL: V(), homeR: V(), ph: Math.random() * 6 };
+    players[name] = { P, frame, strike: 0, hitL: 0, hitR: 0, flinch: 0, windup: 0, gesture: 0, land: 0, cueL: null, cueR: null, side: "", aimL: V(), aimR: V(), homeL: V(), homeR: V(), ph: Math.random() * 6 };
   }
   scene.updateMatrixWorld(true);
   const local = (name, w) => players[name].P.root.worldToLocal(w.clone());
@@ -394,10 +394,14 @@ function createBand({ scene, inst, spots, stageY }) {
     const lift = 0.07 * pl.windup, away = V(0, 0.1 * fl, -0.05 * fl);
     if (name === "pads" || name === "keys") {
       const hover = name === "pads" ? 0.055 : 0.035, touch = name === "pads" ? 0.028 : 0.03;
-      pl.aimL.lerp(pl.homeL, Math.min(1, dt * (pl.hitL < 0.2 ? 2.5 : 0)));
-      pl.aimR.lerp(pl.homeR, Math.min(1, dt * (pl.hitR < 0.2 ? 2.5 : 0)));
-      p.handL = pl.aimL.clone().add(V(0, touch + (hover + lift) * (1 - pl.hitL), 0)).add(away);
-      p.handR = pl.aimR.clone().add(V(0, touch + (hover + lift) * (1 - pl.hitR), 0)).add(away);
+      if (pl.cueL) pl.aimL.lerp(pl.cueL, Math.min(1, dt * 14));
+      else pl.aimL.lerp(pl.homeL, Math.min(1, dt * (pl.hitL < 0.2 ? 2.5 : 0)));
+      if (pl.cueR) pl.aimR.lerp(pl.cueR, Math.min(1, dt * 14));
+      else pl.aimR.lerp(pl.homeR, Math.min(1, dt * (pl.hitR < 0.2 ? 2.5 : 0)));
+      const upL = pl.side === "L" ? lift : 0, upR = pl.side === "R" ? lift : 0;
+      const dnL = Math.max(pl.hitL, pl.side === "L" || pl.side === "LR" ? pl.land : 0), dnR = Math.max(pl.hitR, pl.side === "R" || pl.side === "LR" ? pl.land : 0);
+      p.handL = pl.aimL.clone().add(V(0, touch + (hover + (pl.side === "LR" ? lift : upL)) * (1 - dnL), 0)).add(away);
+      p.handR = pl.aimR.clone().add(V(0, touch + (hover + (pl.side === "LR" ? lift : upR)) * (1 - dnR), 0)).add(away);
       p.lean = 0.2 + 0.05 * Math.max(pl.hitL, pl.hitR);
       p.twist = 0.08 * (pl.hitR - pl.hitL);
       if (name === "keys") p.sway = sway * 1.5;
@@ -406,7 +410,8 @@ function createBand({ scene, inst, spots, stageY }) {
       p.handL = local("bass", B.fretWorld(T)).add(V(0, 0, 0.02)).add(away);
       const pick = local("bass", B.pluckWorld(T));
       const sw = pl.strike;
-      p.handR = pick.add(V(0.01, 0.015 - 0.03 * sw, 0.05 + 0.04 * pl.windup - 0.035 * sw)).add(away);
+      const dn = Math.max(sw, pl.land);
+      p.handR = pick.add(V(0.01, 0.015 - 0.03 * dn, 0.05 + 0.04 * pl.windup * (1 - pl.land) - 0.035 * dn)).add(away);
       p.lean = 0.16 + 0.06 * sw;
       p.nod = 0.18 * dipK + 0.16 * sw - 0.15 * fl;
       p.sway = sway * 1.4;
@@ -423,7 +428,7 @@ function createBand({ scene, inst, spots, stageY }) {
     } else if (name === "decks") {
       const plat = local("decks", inst.decks.platterWorld(T));
       const scr = Math.sin(now * 24) * 0.045 * pl.strike;
-      p.handL = plat.add(V(0.05 + scr, 0.035 + 0.03 * (1 - pl.strike) + lift * 0.5, -0.07)).add(away);
+      p.handL = plat.add(V(0.05 + scr, 0.035 + (0.03 + lift * 0.6) * (1 - Math.max(pl.strike, pl.land)), -0.07)).add(away);
       p.handRHead = V(-0.15 * s, 0.14 * s, 0);
       p.lean = 0.16 + 0.05 * pl.strike;
       p.nod = 0.2 * dipK + 0.1 * pl.strike - 0.15 * fl;
@@ -432,33 +437,47 @@ function createBand({ scene, inst, spots, stageY }) {
     p.lean -= 0.12 * fl;
     P.pose(p);
   }
+  function handPlan(name, idx) {
+    const pl = players[name];
+    const pts = idx.map((i) => local(name, name === "pads" ? inst.pads.padWorld(i, T) : inst.keys.keyWorld(i, T)));
+    if (name === "pads" && idx.length > 1) {
+      const [a, b] = pts[0].x > pts[1].x ? [pts[0], pts[1]] : [pts[1], pts[0]];
+      return { side: "LR", L: a, R: b };
+    }
+    const c = pts.reduce((a, b) => a.add(b), V()).divideScalar(pts.length);
+    const left = name === "pads" ? idx.filter((i) => i % 4 >= 2).length * 2 >= idx.length : c.x > (pl.homeL.x + pl.homeR.x) / 2;
+    return left ? { side: "L", L: c } : { side: "R", R: c };
+  }
   return {
     players,
+    // the camera's handles on a player: the head, which way they face, and their right hand side, in the world
+    anchor(name) {
+      const P = players[name]?.P;
+      if (!P) return null;
+      const head = P.head.getWorldPosition(V());
+      const q = P.root.getWorldQuaternion(new THREE.Quaternion());
+      const fwd = V(0, 0, 1).applyQuaternion(q).setY(0).normalize(), right = V(-1, 0, 0).applyQuaternion(q).setY(0).normalize();
+      return { head, fwd, right };
+    },
     hit(name, target, grade, power) {
       const pl = players[name];
       if (!pl) return;
       pl.strike = power;
       pl.windup = 0;
+      pl.land = 0;
       if (name === "pads" || name === "keys") {
         const idx = inst[name].pressed();
         if (!idx.length) {
           pl.hitR = power;
           return;
         }
-        const pts = idx.map((i) => local(name, name === "pads" ? inst.pads.padWorld(i, T) : inst.keys.keyWorld(i, T)));
-        const c = pts.reduce((a, b) => a.add(b), V()).divideScalar(pts.length);
-        const left = name === "pads" ? idx.filter((i) => i % 4 >= 2).length * 2 >= idx.length : c.x > (players[name].homeL.x + players[name].homeR.x) / 2;
-        if (name === "pads" && idx.length > 1) {
-          pl.aimL.copy(pts[0].x > pts[1].x ? pts[0] : pts[1]);
-          pl.aimR.copy(pts[0].x > pts[1].x ? pts[1] : pts[0]);
-          pl.hitL = pl.hitR = power;
-          return;
-        }
-        if (left) {
-          pl.aimL.copy(c);
+        const h = handPlan(name, idx);
+        if (h.L) {
+          pl.aimL.copy(h.L);
           pl.hitL = power;
-        } else {
-          pl.aimR.copy(c);
+        }
+        if (h.R) {
+          pl.aimR.copy(h.R);
           pl.hitR = power;
         }
       }
@@ -469,24 +488,38 @@ function createBand({ scene, inst, spots, stageY }) {
     },
     reset() {
       for (const pl of Object.values(players)) {
-        pl.strike = pl.hitL = pl.hitR = pl.flinch = pl.windup = pl.gesture = 0;
+        pl.strike = pl.hitL = pl.hitR = pl.flinch = pl.windup = pl.gesture = pl.land = 0;
+        pl.cueL = pl.cueR = null;
+        pl.side = "";
       }
     },
     update(dt, now, music, inView, outcomes, streak) {
-      const wind = {};
+      const next = {};
       for (const a of inView) {
         const n = a.target.inst;
-        if (!n || outcomes.get(a.target.id)) continue;
-        if (a.u > 1.02) continue;
-        wind[n] = Math.max(wind[n] || 0, Math.sin(Math.PI * clamp01((a.u - 0.55) / 0.45)));
+        if (!n || outcomes.get(a.target.id) || a.u > 1.06) continue;
+        if (!next[n] || a.u > next[n].u) next[n] = a;
       }
       for (const [name, pl] of Object.entries(players)) {
+        const a = next[name], u = a ? a.u : 0;
+        const wind = a ? Math.sin(Math.PI * clamp01((u - 0.55) / 0.4)) : 0;
+        const land = a ? clamp01((u - 0.84) / 0.16) ** 2 : 0;
         const k = Math.exp(-dt * 9);
         pl.strike *= k;
         pl.hitL *= k;
         pl.hitR *= k;
         pl.flinch *= Math.exp(-dt * 3.2);
-        pl.windup += ((wind[name] || 0) - pl.windup) * Math.min(1, dt * 18);
+        pl.windup += (wind - pl.windup) * Math.min(1, dt * 18);
+        pl.land = a ? land : pl.land * Math.exp(-dt * 10);
+        if ((name === "pads" || name === "keys") && a && u > 0.45) {
+          const h = handPlan(name, inst[name].cue(a.target));
+          pl.side = h.side;
+          pl.cueL = h.L || null;
+          pl.cueR = h.R || null;
+        } else if (!a) {
+          pl.cueL = pl.cueR = null;
+          pl.side = "";
+        }
         pose(name, pl, dt, now, music, streak);
       }
     }
@@ -648,8 +681,10 @@ function makePads() {
     size: 0.5,
     padWorld: (i, out) => pads[i].mesh.getWorldPosition(out),
     pressed: () => lastPads,
+    cue: (target) => padsOf(target),
+    cueWorld: (target, out) => mean(padsOf(target).map((i) => pads[i].mesh.getWorldPosition(V2())), out),
     hit(target, grade, power) {
-      const n = target ? target.cls === "kick" ? [12, 13] : target.cls === "snare" ? [9, 10] : [((target.p || 0) * 7 + Math.round((target.t || 0) * 13)) % 16] : [0];
+      const n = padsOf(target);
       lastPads = n;
       for (const i of n) {
         pads[i].press = power;
@@ -695,6 +730,17 @@ function keyboard(n, { white = 15986662, black = 1118481, w = 0.024, depth = 0.1
   g.position.x = -x / 2;
   return { group: g, keys, width: x };
 }
+var padsOf = (target) => target ? target.cls === "kick" ? [12, 13] : target.cls === "snare" ? [9, 10] : [((target.p || 0) * 7 + Math.round((target.t || 0) * 13)) % 16] : [0];
+var chordOf = (target) => {
+  const base = ((target?.p ?? 60) - 48) % 24;
+  return [0, 4, 7].map((o) => (base + o + 37) % 37);
+};
+var stringOf = (target) => ((target?.p ?? 40) % 4 + 4) % 4;
+var mean = (pts, out) => {
+  out.set(0, 0, 0);
+  for (const p of pts) out.add(p);
+  return out.divideScalar(pts.length || 1);
+};
 function makeKeys() {
   const g = new THREE2.Group();
   const kb = keyboard(37, { w: 0.026, depth: 0.14 });
@@ -741,9 +787,10 @@ function makeKeys() {
     size: 0.9,
     keyWorld: (i, out) => kb.keys[i].pivot.children[0].getWorldPosition(out),
     pressed: () => lastKeys,
+    cue: (target) => chordOf(target),
+    cueWorld: (target, out) => mean(chordOf(target).map((i) => kb.keys[i].pivot.children[0].getWorldPosition(V2())), out),
     hit(target, grade, power) {
-      const base = ((target?.p ?? 60) - 48) % 24;
-      lastKeys = [0, 4, 7].map((o) => (base + o + 37) % 37);
+      lastKeys = chordOf(target);
       for (const i of lastKeys) {
         const k = kb.keys[i];
         if (k) k.press = power;
@@ -871,9 +918,10 @@ function makeBass() {
     fretWorld: (out) => at(fretX(fret) + 0.025, strings[str].y, 0.04, out),
     pluckWorld: (out) => at(-0.1, strings[str].y, 0.04, out),
     pinWorld: (which) => which === "tail" ? at(-0.275, 0, 0, V2()) : at(0.135, 0.152, 0, V2()),
+    cueWorld: (target, out) => at(-0.1, strings[stringOf(target)].y, 0.04, out),
     hit(target, grade, power) {
       const p = target?.p ?? 40;
-      str = (p % 4 + 4) % 4;
+      str = stringOf(target);
       fretTo = ((p - 28) % 9 + 9) % 9 + 1;
       strings[str].amp = power;
     },
@@ -924,6 +972,7 @@ function makeMic() {
     focus: V2(0, -0.02, 0),
     size: 0.45,
     handleWorld: (out) => handle.getWorldPosition(out),
+    cueWorld: (target, out) => grille.getWorldPosition(out),
     hit(target, grade, power) {
       flare = power;
       wob = 0.08 * power;
@@ -983,6 +1032,7 @@ function makeDecks() {
     focus: V2(0.02, 0.1, 0.02),
     size: 0.5,
     platterWorld: (out) => platter.getWorldPosition(out),
+    cueWorld: (target, out) => platter.localToWorld(out.set(0.07, 0.03, 0.06)),
     hit(target, grade, power) {
       scratch = power;
       strobe.emissiveIntensity = 2.5;
@@ -1227,6 +1277,15 @@ function createWorld(canvas2) {
     I.jackWorld = jack;
   });
   const band = createBand({ scene, inst, spots, stageY: STAGE_Y });
+  const ringG = new THREE2.RingGeometry(0.86, 1, 56), cues = [];
+  for (let i = 0; i < 6; i++) {
+    const ring = new THREE2.Mesh(ringG, new THREE2.MeshBasicMaterial({ color: 16777215, transparent: true, depthTest: false, depthWrite: false, blending: THREE2.AdditiveBlending }));
+    const dot = new THREE2.Sprite(new THREE2.SpriteMaterial({ color: 16777215, transparent: true, depthTest: false, depthWrite: false, blending: THREE2.AdditiveBlending }));
+    ring.renderOrder = dot.renderOrder = 20;
+    ring.visible = dot.visible = false;
+    scene.add(ring, dot);
+    cues.push({ ring, dot });
+  }
   const rim = new THREE2.SpotLight(16724064, 0, 9, 0.9, 0.6, 1.3);
   rim.position.set(0, 3.3, -2.3);
   rim.target.position.set(0.3, 1.2, -0.2);
@@ -1318,6 +1377,9 @@ function createWorld(canvas2) {
         return { pos: V2(mid.x - 0.4 * side + drift, STAGE_Y + 0.25, mid.z + 1.25 * far), look: mid.clone().add(V2(0, 0.08, 0)) };
       case "top":
         return topShot(I, f, j, aspect, drift);
+      case "over":
+      case "hero":
+        return playerShot(kind, I, f, portrait, drift);
       case "rise": {
         const u = ease(clamp012(k));
         return { pos: V2(mid.x * (1 - u), mid.y + 0.5 + u * 3, mid.z + 1.3 - u * 0.3), look: V2(mid.x * (1 - u), STAGE_Y + 0.2, mid.z - u * 0.9) };
@@ -1339,6 +1401,31 @@ function createWorld(canvas2) {
       case "wide":
       default:
         return { pos: V2(0.4, 2.2, 5.4), look: V2(0, 1, -1) };
+    }
+  }
+  function playerShot(kind, I, f, portrait, drift) {
+    const A = band.anchor(I.name);
+    if (!A) return { pos: V2(0.4, 2.2, 5.4), look: V2(0, 1, -1) };
+    const { head: H2, fwd: F, right: R } = A, up = V2(0, 1, 0), k = portrait ? 1.25 : 1;
+    const P = (...terms) => terms.reduce((acc, [v, m]) => acc.add(v.clone().multiplyScalar(m)), H2.clone());
+    if (kind === "hero") {
+      const side = I.name === "keys" || I.name === "decks" ? -1 : 1;
+      const tall = I.name === "bass" || I.name === "mic";
+      const low = tall ? -0.26 : -0.1;
+      return { pos: P([F, 1 * k], [R, (0.42 + drift) * side], [up, low]), look: H2.clone().lerp(f, tall ? 0.12 : 0.3).add(V2(0, portrait ? 0.08 : 0, 0)), fov: 44 };
+    }
+    switch (I.name) {
+      case "bass": {
+        const pick = inst.bass.pluckWorld(V2());
+        return { pos: P([R, -0.85 * k], [F, 0.65 * k], [up, -0.3]), look: H2.clone().lerp(pick, 0.4), fov: 48 };
+      }
+      case "mic":
+        return { pos: P([F, -0.55 * k], [R, 0.45 + drift], [up, 0.12]), look: P([F, 0.9], [up, -0.1]), fov: 52 };
+      // past her shoulder to the mic & the crowd
+      default: {
+        const side = I.name === "keys" ? -1 : 1;
+        return { pos: P([F, -0.45 * k], [R, (0.5 + drift * 0.5) * side], [up, 0.75 * k]), look: f.clone(), fov: 50 };
+      }
     }
   }
   function topShot(I, f, j, aspect, drift) {
@@ -1527,7 +1614,7 @@ function createWorld(canvas2) {
         frontBody.instanceMatrix.needsUpdate = frontHead.instanceMatrix.needsUpdate = frontPhone.instanceMatrix.needsUpdate = true;
         stageGlow.intensity = 5 + 6 * music.kick;
         rim.color.setHSL(state.hue, 0.85, 0.55);
-        rim.intensity = (6 + 10 * music.kick) * (0.45 + 0.55 * life) + 8 * state.open + 4 * streakGlow;
+        rim.intensity = (cam.kind === "over" ? 0.25 : 1) * ((6 + 10 * music.kick) * (0.45 + 0.55 * life) + 8 * state.open + 4 * streakGlow);
         bandStrobe.intensity = state.open * (music.snare > 0.6 ? 70 * music.snare : 0) + (sec === "build" ? 25 * music.hat : 0);
         faces.intensity = (3 + 2 * music.kick) * (0.35 + 0.65 * life);
         band.update(dt, now, music, inView, state.outcomes, state.streak);
@@ -1602,6 +1689,37 @@ function createWorld(canvas2) {
         pool[i].trail.forEach((x) => x.visible = false);
       }
       placeCamera(shot.kind, inst[shot.inst] || inst.pads, shotK, now);
+      let nc = 0;
+      for (const a of inView) {
+        const I = inst[a.target.inst || shot.inst];
+        if (!I?.cueWorld || nc >= cues.length) continue;
+        const outcome = state.outcomes.get(a.target.id);
+        if (outcome === "hit" || a.u < 0) continue;
+        const C2 = cues[nc++], at = I.cueWorld(a.target, V2());
+        const u = Math.min(1, a.u), dead = outcome === "miss", late = Math.max(0, a.dt);
+        if (dead && late > 0.35) {
+          C2.ring.visible = C2.dot.visible = false;
+          continue;
+        }
+        if (!C2.dot.material.map) {
+          C2.dot.material.map = glowT;
+          C2.dot.material.needsUpdate = true;
+        }
+        const scale = Math.min(2.2, Math.max(1, camera.position.distanceTo(at) / 1.6)) * (a.target.big ? 1.25 : 1);
+        const R = 0.042 * scale, beat = u * 4, tick = Math.exp(-(beat - Math.floor(beat)) * 9) * (u < 0.999 ? 1 : 0);
+        const col = dead ? red : u >= 0.999 ? white : jackCol;
+        C2.ring.position.copy(at);
+        C2.ring.quaternion.copy(camera.quaternion);
+        C2.ring.scale.setScalar(R * (1 + 3.2 * (1 - u)) * (1 + 0.12 * tick));
+        C2.ring.material.color.copy(col);
+        C2.ring.material.opacity = clamp012(u * 3) * (0.55 + 0.45 * tick) * (dead ? 1 - late / 0.35 : 1);
+        C2.dot.position.copy(at);
+        C2.dot.scale.setScalar(R * (1.6 + 1.6 * u * u + (u >= 0.999 ? 1.2 : 0)));
+        C2.dot.material.color.copy(col);
+        C2.dot.material.opacity = clamp012(u * 2) * (dead ? 1 - late / 0.35 : 1);
+        C2.ring.visible = C2.dot.visible = true;
+      }
+      for (let i = nc; i < cues.length; i++) cues[i].ring.visible = cues[i].dot.visible = false;
       composer.render();
     }
   };
@@ -2002,7 +2120,7 @@ function onsetsFrom(notes) {
   for (const k of Object.keys(out)) out[k].sort((a, b) => a - b);
   return out;
 }
-var KINDS = ["close", "side", "wide", "low", "top"];
+var KINDS = ["over", "close", "hero", "side", "over", "low", "hero", "top", "wide"];
 function planShots(song, targets, { barsPerShot = 2, bars = song.bars || [] } = {}) {
   const sections = song.analysis?.sections || [];
   const peak = sections.reduce((a, s) => !a || (s.energy ?? 0) > (a.energy ?? 0) ? s : a, null);

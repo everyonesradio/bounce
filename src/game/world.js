@@ -126,8 +126,10 @@ function makePads() {
     name: 'pads', group: g, jack, focus: V(0.0, 0.09, 0.02), size: 0.5,
     padWorld: (i, out) => pads[i].mesh.getWorldPosition(out),
     pressed: () => lastPads,
+    cue: (target) => padsOf(target),
+    cueWorld: (target, out) => mean(padsOf(target).map((i) => pads[i].mesh.getWorldPosition(V())), out),
     hit(target, grade, power) {
-      const n = target ? (target.cls === 'kick' ? [12, 13] : target.cls === 'snare' ? [9, 10] : [((target.p || 0) * 7 + Math.round((target.t || 0) * 13)) % 16]) : [0];
+      const n = padsOf(target);
       lastPads = n;
       for (const i of n) { pads[i].press = power; }
       knobs[0].rotation.y += 0.6 * power;
@@ -165,6 +167,12 @@ function keyboard(n, { white = 0xf3efe6, black = 0x111111, w = 0.024, depth = 0.
   return { group: g, keys, width: x };
 }
 
+// which pads, keys and string a target plays: the same answer before the press (the cue) and on it (the hit)
+const padsOf = (target) => target ? (target.cls === 'kick' ? [12, 13] : target.cls === 'snare' ? [9, 10] : [((target.p || 0) * 7 + Math.round((target.t || 0) * 13)) % 16]) : [0];
+const chordOf = (target) => { const base = ((target?.p ?? 60) - 48) % 24; return [0, 4, 7].map((o) => (base + o + 37) % 37); };
+const stringOf = (target) => (((target?.p ?? 40) % 4) + 4) % 4;
+const mean = (pts, out) => { out.set(0, 0, 0); for (const p of pts) out.add(p); return out.divideScalar(pts.length || 1); };
+
 function makeKeys() {
   const g = new THREE.Group();
   const kb = keyboard(37, { w: 0.026, depth: 0.14 });
@@ -194,9 +202,10 @@ function makeKeys() {
     name: 'keys', group: g, jack, focus: V(-0.15, 0.1, -0.06), size: 0.9,
     keyWorld: (i, out) => kb.keys[i].pivot.children[0].getWorldPosition(out),
     pressed: () => lastKeys,
+    cue: (target) => chordOf(target),
+    cueWorld: (target, out) => mean(chordOf(target).map((i) => kb.keys[i].pivot.children[0].getWorldPosition(V())), out),
     hit(target, grade, power) {
-      const base = ((target?.p ?? 60) - 48) % 24;
-      lastKeys = [0, 4, 7].map((o) => (base + o + 37) % 37);
+      lastKeys = chordOf(target);
       for (const i of lastKeys) { const k = kb.keys[i]; if (k) k.press = power; }
     },
     idle(dt, music) {
@@ -265,9 +274,10 @@ function makeBass() {
     fretWorld: (out) => at(fretX(fret) + 0.025, strings[str].y, 0.04, out),
     pluckWorld: (out) => at(-0.1, strings[str].y, 0.04, out),
     pinWorld: (which) => (which === 'tail' ? at(-0.275, 0, 0, V()) : at(0.135, 0.152, 0, V())),
+    cueWorld: (target, out) => at(-0.1, strings[stringOf(target)].y, 0.04, out),
     hit(target, grade, power) {
       const p = target?.p ?? 40;
-      str = ((p % 4) + 4) % 4; fretTo = ((p - 28) % 9 + 9) % 9 + 1;
+      str = stringOf(target); fretTo = ((p - 28) % 9 + 9) % 9 + 1;
       strings[str].amp = power;
     },
     idle(dt, music) {
@@ -300,6 +310,7 @@ function makeMic() {
   return {
     name: 'mic', group: g, jack, focus: V(0, -0.02, 0), size: 0.45,
     handleWorld: (out) => handle.getWorldPosition(out),
+    cueWorld: (target, out) => grille.getWorldPosition(out),
     hit(target, grade, power) { flare = power; wob = 0.08 * power; onAir.emissiveIntensity = 2.5; },
     idle(dt, music) {
       flare = Math.max(0, flare - dt * 3.5);
@@ -336,6 +347,7 @@ function makeDecks() {
   return {
     name: 'decks', group: g, jack, focus: V(0.02, 0.1, 0.02), size: 0.5,
     platterWorld: (out) => platter.getWorldPosition(out),
+    cueWorld: (target, out) => platter.localToWorld(out.set(0.07, 0.03, 0.06)),
     hit(target, grade, power) { scratch = power; strobe.emissiveIntensity = 2.5; },
     idle(dt, music) {
       scratch = Math.max(0, scratch - dt * 3);
@@ -514,6 +526,14 @@ export function createWorld(canvas) {
   // their outlines read against the back wall), a white strobe that cracks on the snare when the shutter is up, and a
   // warm face light from the front that breathes with the kick ------------------------------------------------------
   const band = createBand({ scene, inst, spots, stageY: STAGE_Y });
+  // the cue, the way a rhythm game shows it: on the very pad, chord, string, mic or platter the player will hit, a ring
+  // closes over four beats, ticks brighter on each one, and meets the dot as the press is due
+  const ringG = new THREE.RingGeometry(0.86, 1, 56), cues = [];
+  for (let i = 0; i < 6; i++) {
+    const ring = new THREE.Mesh(ringG, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const dot = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+    ring.renderOrder = dot.renderOrder = 20; ring.visible = dot.visible = false; scene.add(ring, dot); cues.push({ ring, dot });
+  }
   const rim = new THREE.SpotLight(0xff3060, 0, 9, 0.9, 0.6, 1.3); rim.position.set(0, 3.3, -2.3); rim.target.position.set(0.3, 1.2, -0.2); scene.add(rim, rim.target);
   const bandStrobe = new THREE.SpotLight(0xffffff, 0, 10, 0.85, 0.35, 1.2); bandStrobe.position.set(-0.6, 3.6, 0.6); bandStrobe.target.position.set(0.3, 1.1, -0.4); scene.add(bandStrobe, bandStrobe.target);
   const faces = new THREE.SpotLight(0xffb27a, 0, 7, 0.75, 0.7, 1.4); faces.position.set(0.2, 2.2, 2.6); faces.target.position.set(0.3, 1.45, -0.5); scene.add(faces, faces.target);
@@ -584,6 +604,7 @@ export function createWorld(canvas) {
       case 'side': return { pos: V(j.x + side * 1.05 * far, j.y + 0.2 * far, j.z + 0.55 * far + drift), look: mid.clone().add(V(0, -0.1, 0)) };
       case 'low': return { pos: V(mid.x - 0.4 * side + drift, STAGE_Y + 0.25, mid.z + 1.25 * far), look: mid.clone().add(V(0, 0.08, 0)) };
       case 'top': return topShot(I, f, j, aspect, drift);
+      case 'over': case 'hero': return playerShot(kind, I, f, portrait, drift);
       case 'rise': { const u = ease(clamp01(k)); return { pos: V(mid.x * (1 - u), mid.y + 0.5 + u * 3.0, mid.z + 1.3 - u * 0.3), look: V(mid.x * (1 - u), STAGE_Y + 0.2, mid.z - u * 0.9) }; }
       case 'drop': { const u = ease(clamp01(k * 1.6)); return { pos: V(mid.x + 0.6 - u * 0.3, mid.y + 0.75 + u * 0.25, mid.z + 1.6 + u * 0.7), look: V(mid.x * 0.8, mid.y - 0.05, mid.z - 1.4 - u * 1.2) }; }
       case 'enter': {
@@ -599,6 +620,28 @@ export function createWorld(canvas) {
         return { pos: V(px, 1.6 + 0.25 * e, z + (1.3 - z) * Math.min(1, e * 2)), look: V(x * 0.55 + (1.9 - x * 0.55) * e, 1.2 - 0.06 * e, -0.6), fov: 50 + 8 * Math.sin(Math.PI * e) };
       }
       case 'wide': default: return { pos: V(0.4, 2.2, 5.4), look: V(0, 1.0, -1.0) };
+    }
+  }
+  // Each band member's own angles. 'over': over their shoulder, down onto what they play (the bassist instead gets the
+  // shot down the neck, the singer the view past her to the crowd). 'hero': in front of them, low, face & hands together.
+  function playerShot(kind, I, f, portrait, drift) {
+    const A = band.anchor(I.name); if (!A) return { pos: V(0.4, 2.2, 5.4), look: V(0, 1.0, -1.0) };
+    const { head: H, fwd: F, right: R } = A, up = V(0, 1, 0), k = portrait ? 1.25 : 1;
+    const P = (...terms) => terms.reduce((acc, [v, m]) => acc.add(v.clone().multiplyScalar(m)), H.clone());
+    if (kind === 'hero') {
+      const side = I.name === 'keys' || I.name === 'decks' ? -1 : 1; // swing toward the middle of the stage
+      const tall = I.name === 'bass' || I.name === 'mic';
+      const low = tall ? -0.26 : -0.1; // above a flat instrument enough to see its face
+      // the look point sits low enough that the face lands under the score tape
+      return { pos: P([F, 1.0 * k], [R, (0.42 + drift) * side], [up, low]), look: H.clone().lerp(f, tall ? 0.12 : 0.3).add(V(0, portrait ? 0.08 : 0, 0)), fov: 44 };
+    }
+    switch (I.name) {
+      case 'bass': { const pick = inst.bass.pluckWorld(V()); return { pos: P([R, -0.85 * k], [F, 0.65 * k], [up, -0.3]), look: H.clone().lerp(pick, 0.4), fov: 48 }; }
+      case 'mic': return { pos: P([F, -0.55 * k], [R, 0.45 + drift], [up, 0.12]), look: P([F, 0.9], [up, -0.1]), fov: 52 }; // past her shoulder to the mic & the crowd
+      default: { // beside the shoulder rather than behind the head, so the line of sight clears the body
+        const side = I.name === 'keys' ? -1 : 1;
+        return { pos: P([F, -0.45 * k], [R, (0.5 + drift * 0.5) * side], [up, 0.75 * k]), look: f.clone(), fov: 50 };
+      }
     }
   }
   // The overhead shot: high and steep, far enough that the instrument and its jack sit inside the frame's narrow side
@@ -725,7 +768,7 @@ export function createWorld(canvas) {
         dummy.scale.setScalar(1);
         frontBody.instanceMatrix.needsUpdate = frontHead.instanceMatrix.needsUpdate = frontPhone.instanceMatrix.needsUpdate = true;
         stageGlow.intensity = 5 + 6 * music.kick;
-        rim.color.setHSL(state.hue, 0.85, 0.55); rim.intensity = (6 + 10 * music.kick) * (0.45 + 0.55 * life) + 8 * state.open + 4 * streakGlow;
+        rim.color.setHSL(state.hue, 0.85, 0.55); rim.intensity = (cam.kind === 'over' ? 0.25 : 1) * ((6 + 10 * music.kick) * (0.45 + 0.55 * life) + 8 * state.open + 4 * streakGlow); // softer when the camera stands behind the band, looking into it
         bandStrobe.intensity = state.open * (music.snare > 0.6 ? 70 * music.snare : 0) + (sec === 'build' ? 25 * music.hat : 0);
         faces.intensity = (3 + 2 * music.kick) * (0.35 + 0.65 * life);
         band.update(dt, now, music, inView, state.outcomes, state.streak);
@@ -773,6 +816,29 @@ export function createWorld(canvas) {
       for (let i = used; i < pool.length; i++) { pool[i].s.visible = false; pool[i].trail.forEach((x) => (x.visible = false)); }
 
       placeCamera(shot.kind, inst[shot.inst] || inst.pads, shotK, now);
+
+      // the cues, once the camera has moved, so the rings face it
+      let nc = 0;
+      for (const a of inView) {
+        const I = inst[a.target.inst || shot.inst];
+        if (!I?.cueWorld || nc >= cues.length) continue;
+        const outcome = state.outcomes.get(a.target.id);
+        if (outcome === 'hit' || a.u < 0) continue;
+        const C2 = cues[nc++], at = I.cueWorld(a.target, V());
+        const u = Math.min(1, a.u), dead = outcome === 'miss', late = Math.max(0, a.dt);
+        if (dead && late > 0.35) { C2.ring.visible = C2.dot.visible = false; continue; }
+        if (!C2.dot.material.map) { C2.dot.material.map = glowT; C2.dot.material.needsUpdate = true; }
+        const scale = Math.min(2.2, Math.max(1, camera.position.distanceTo(at) / 1.6)) * (a.target.big ? 1.25 : 1);
+        const R = 0.042 * scale, beat = u * 4, tick = Math.exp(-(beat - Math.floor(beat)) * 9) * (u < 0.999 ? 1 : 0);
+        const col = dead ? red : u >= 0.999 ? white : jackCol;
+        C2.ring.position.copy(at); C2.ring.quaternion.copy(camera.quaternion);
+        C2.ring.scale.setScalar(R * (1 + 3.2 * (1 - u)) * (1 + 0.12 * tick));
+        C2.ring.material.color.copy(col); C2.ring.material.opacity = clamp01(u * 3) * (0.55 + 0.45 * tick) * (dead ? 1 - late / 0.35 : 1);
+        C2.dot.position.copy(at); C2.dot.scale.setScalar(R * (1.6 + 1.6 * u * u + (u >= 0.999 ? 1.2 : 0)));
+        C2.dot.material.color.copy(col); C2.dot.material.opacity = clamp01(u * 2) * (dead ? 1 - late / 0.35 : 1);
+        C2.ring.visible = C2.dot.visible = true;
+      }
+      for (let i = nc; i < cues.length; i++) cues[i].ring.visible = cues[i].dot.visible = false;
       composer.render();
     },
   };

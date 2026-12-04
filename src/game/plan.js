@@ -51,8 +51,8 @@ export function thin(targets, beat, beat0) {
 
 // The level is a journey of two-bar shots. Each shot hands every press inside it to one instrument (the one the record
 // leans on there), so a stranger watches one jack at a time; the next shot moves to another instrument and another
-// angle. The bar before the peak lifts the camera straight up; the peak's first shot is the set piece.
-const KINDS = ['close', 'side', 'wide', 'low', 'top'];
+// angle, half the time one of that player's own. The bar before the peak lifts the camera straight up; the peak's first shot is the set piece.
+const KINDS = ['over', 'close', 'hero', 'side', 'over', 'low', 'hero', 'top', 'wide']; // 'over' & 'hero' are each player's own
 
 export function planShots(song, targets, { barsPerShot = 2, bars = song.bars || [] } = {}) {
   const sections = song.analysis?.sections || [];
