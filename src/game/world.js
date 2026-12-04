@@ -282,8 +282,8 @@ function makeBass() {
 function makeMic() {
   const g = new THREE.Group();
   const metal = mat('stand', () => new THREE.MeshStandardMaterial({ color: 0x1b1b1d, metalness: 0.8, roughness: 0.45 }));
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.025, 32), metal); base.position.y = -1.48; base.castShadow = true; g.add(base);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.42, 10), metal); pole.position.y = -0.77; g.add(pole);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.025, 32), metal); base.position.y = -1.30; base.castShadow = true; g.add(base); // the mic sits at her mouth, not her forehead
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.24, 10), metal); pole.position.y = -0.68; g.add(pole);
   const head = new THREE.Group(); g.add(head);
   const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.016, 0.17, 20), new THREE.MeshStandardMaterial({ color: 0x151515, metalness: 0.5, roughness: 0.4 }));
   handle.position.y = -0.03; head.add(handle);
@@ -469,7 +469,7 @@ export function createWorld(canvas) {
   const spots = {
     bass: { p: V(-2.5, STAGE_Y + 1.0, -0.42), ry: 0.28 },
     pads: { p: V(-1.0, STAGE_Y + 0.92, -0.3), ry: 0.1 },
-    mic: { p: V(0.35, STAGE_Y + 1.5, 0.35), ry: 0 },
+    mic: { p: V(0.35, STAGE_Y + 1.32, 0.35), ry: 0 },
     keys: { p: V(1.55, STAGE_Y + 0.86, -0.35), ry: -0.12 },
     decks: { p: V(3.2, STAGE_Y + 0.92, -0.75), ry: -0.35 },
   };

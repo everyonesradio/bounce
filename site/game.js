@@ -892,11 +892,11 @@ function makeMic() {
   const g = new THREE2.Group();
   const metal = mat("stand", () => new THREE2.MeshStandardMaterial({ color: 1776413, metalness: 0.8, roughness: 0.45 }));
   const base = new THREE2.Mesh(new THREE2.CylinderGeometry(0.16, 0.18, 0.025, 32), metal);
-  base.position.y = -1.48;
+  base.position.y = -1.3;
   base.castShadow = true;
   g.add(base);
-  const pole = new THREE2.Mesh(new THREE2.CylinderGeometry(0.012, 0.012, 1.42, 10), metal);
-  pole.position.y = -0.77;
+  const pole = new THREE2.Mesh(new THREE2.CylinderGeometry(0.012, 0.012, 1.24, 10), metal);
+  pole.position.y = -0.68;
   g.add(pole);
   const head = new THREE2.Group();
   g.add(head);
@@ -1180,7 +1180,7 @@ function createWorld(canvas2) {
   const spots = {
     bass: { p: V2(-2.5, STAGE_Y + 1, -0.42), ry: 0.28 },
     pads: { p: V2(-1, STAGE_Y + 0.92, -0.3), ry: 0.1 },
-    mic: { p: V2(0.35, STAGE_Y + 1.5, 0.35), ry: 0 },
+    mic: { p: V2(0.35, STAGE_Y + 1.32, 0.35), ry: 0 },
     keys: { p: V2(1.55, STAGE_Y + 0.86, -0.35), ry: -0.12 },
     decks: { p: V2(3.2, STAGE_Y + 0.92, -0.75), ry: -0.35 }
   };
