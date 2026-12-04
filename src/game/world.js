@@ -171,23 +171,27 @@ function makeKeys() {
   const shell = new THREE.Mesh(new RoundedBoxGeometry(kb.width + 0.12, 0.1, 0.36, 3, 0.03),
     new THREE.MeshStandardMaterial({ color: 0x2a1a12, roughness: 0.55, metalness: 0.1 }));
   shell.position.set(0, 0.05, -0.03); shell.castShadow = shell.receiveShadow = true; g.add(shell);
-  const lid = new THREE.Mesh(new RoundedBoxGeometry(kb.width + 0.12, 0.05, 0.14, 2, 0.02), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4 }));
-  lid.position.set(0, 0.125, -0.16); g.add(lid);
-  const name = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.035), new THREE.MeshBasicMaterial({ map: labelTexture('electric piano', { bg: '#1a1a1a', fg: '#d8cfa8', font: 'italic 54px Georgia, serif' }) }));
-  name.position.set(0, 0.125, -0.089); g.add(name);
+  const lid = new THREE.Mesh(new RoundedBoxGeometry(kb.width + 0.12, 0.035, 0.14, 2, 0.015), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4 }));
+  lid.position.set(0, 0.117, -0.16); g.add(lid);
+  const name = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.03), new THREE.MeshBasicMaterial({ map: labelTexture('electric piano', { bg: '#1a1a1a', fg: '#d8cfa8', font: 'italic 54px Georgia, serif' }) }));
+  name.position.set(0, 0.117, -0.089); g.add(name);
   kb.group.position.set(kb.group.position.x, 0.1, 0.06); g.add(kb.group);
   const meters = [];
   for (let i = 0; i < 8; i++) {
     const m = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: i < 6 ? 0x7dff6a : 0xff3b1f, emissiveIntensity: 0 });
     const led = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.006, 0.012), m);
-    led.position.set(-0.3 + i * 0.018, 0.151, -0.16); g.add(led); meters.push(m);
+    led.position.set(-0.3 + i * 0.018, 0.136, -0.16); g.add(led); meters.push(m);
   }
   const jack = jackOn(g, V(kb.width / 2 + 0.066, 0.05, 0.08));
   jack.node.rotation.y = Math.PI / 2;
   const st = stand(0.86, 0.9); st.position.y = -0.86; g.add(st);
+  name.rotation.y = Math.PI; name.position.z = -0.231; // the badge faces the crowd once the keyboard turns round
+  const turn = new THREE.Group(); turn.rotation.y = Math.PI; // keys toward the player, back panel toward the crowd
+  while (g.children.length) turn.add(g.children[0]);
+  g.add(turn);
   let lastKeys = [];
   return {
-    name: 'keys', group: g, jack, focus: V(0.15, 0.1, 0.06), size: 0.9,
+    name: 'keys', group: g, jack, focus: V(-0.15, 0.1, -0.06), size: 0.9,
     keyWorld: (i, out) => kb.keys[i].pivot.children[0].getWorldPosition(out),
     pressed: () => lastKeys,
     hit(target, grade, power) {

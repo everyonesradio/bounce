@@ -273,7 +273,7 @@ const LOOKS = {
 
 // --------------------------------------------------------------------------------------------------------- the band
 // where each player stands, in its instrument's frame (x across, z toward the crowd)
-const STANDS = { pads: [0.02, -0.34], keys: [0.05, -0.33], bass: [0.06, -0.17], mic: [0.0, -0.3], decks: [0.03, -0.32] };
+const STANDS = { pads: [0.02, -0.34], keys: [-0.05, -0.29], bass: [0.06, -0.17], mic: [0.0, -0.3], decks: [0.03, -0.32] };
 
 export function createBand({ scene, inst, spots, stageY }) {
   const players = {};
@@ -290,7 +290,7 @@ export function createBand({ scene, inst, spots, stageY }) {
   // the resting places of the hands, from the instruments themselves
   const T = V();
   players.pads.homeL.copy(local('pads', inst.pads.padWorld(10, T))); players.pads.homeR.copy(local('pads', inst.pads.padWorld(9, T)));
-  players.keys.homeL.copy(local('keys', inst.keys.keyWorld(27, T))); players.keys.homeR.copy(local('keys', inst.keys.keyWorld(11, T)));
+  players.keys.homeL.copy(local('keys', inst.keys.keyWorld(11, T))); players.keys.homeR.copy(local('keys', inst.keys.keyWorld(27, T))); // low notes under her left hand
   for (const n of ['pads', 'keys']) { players[n].aimL.copy(players[n].homeL); players[n].aimR.copy(players[n].homeR); }
 
   // the bass strap: from the tail pin, round the back, over the left shoulder, to the horn

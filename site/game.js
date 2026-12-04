@@ -349,7 +349,7 @@ var LOOKS = {
     };
   }
 };
-var STANDS = { pads: [0.02, -0.34], keys: [0.05, -0.33], bass: [0.06, -0.17], mic: [0, -0.3], decks: [0.03, -0.32] };
+var STANDS = { pads: [0.02, -0.34], keys: [-0.05, -0.29], bass: [0.06, -0.17], mic: [0, -0.3], decks: [0.03, -0.32] };
 function createBand({ scene, inst, spots, stageY }) {
   const players = {};
   for (const name of Object.keys(LOOKS)) {
@@ -368,8 +368,8 @@ function createBand({ scene, inst, spots, stageY }) {
   const T = V();
   players.pads.homeL.copy(local("pads", inst.pads.padWorld(10, T)));
   players.pads.homeR.copy(local("pads", inst.pads.padWorld(9, T)));
-  players.keys.homeL.copy(local("keys", inst.keys.keyWorld(27, T)));
-  players.keys.homeR.copy(local("keys", inst.keys.keyWorld(11, T)));
+  players.keys.homeL.copy(local("keys", inst.keys.keyWorld(11, T)));
+  players.keys.homeR.copy(local("keys", inst.keys.keyWorld(27, T)));
   for (const n of ["pads", "keys"]) {
     players[n].aimL.copy(players[n].homeL);
     players[n].aimR.copy(players[n].homeR);
@@ -705,11 +705,11 @@ function makeKeys() {
   shell.position.set(0, 0.05, -0.03);
   shell.castShadow = shell.receiveShadow = true;
   g.add(shell);
-  const lid = new THREE2.Mesh(new RoundedBoxGeometry(kb.width + 0.12, 0.05, 0.14, 2, 0.02), new THREE2.MeshStandardMaterial({ color: 1710618, roughness: 0.4 }));
-  lid.position.set(0, 0.125, -0.16);
+  const lid = new THREE2.Mesh(new RoundedBoxGeometry(kb.width + 0.12, 0.035, 0.14, 2, 0.015), new THREE2.MeshStandardMaterial({ color: 1710618, roughness: 0.4 }));
+  lid.position.set(0, 0.117, -0.16);
   g.add(lid);
-  const name = new THREE2.Mesh(new THREE2.PlaneGeometry(0.2, 0.035), new THREE2.MeshBasicMaterial({ map: labelTexture("electric piano", { bg: "#1a1a1a", fg: "#d8cfa8", font: "italic 54px Georgia, serif" }) }));
-  name.position.set(0, 0.125, -0.089);
+  const name = new THREE2.Mesh(new THREE2.PlaneGeometry(0.17, 0.03), new THREE2.MeshBasicMaterial({ map: labelTexture("electric piano", { bg: "#1a1a1a", fg: "#d8cfa8", font: "italic 54px Georgia, serif" }) }));
+  name.position.set(0, 0.117, -0.089);
   g.add(name);
   kb.group.position.set(kb.group.position.x, 0.1, 0.06);
   g.add(kb.group);
@@ -717,7 +717,7 @@ function makeKeys() {
   for (let i = 0; i < 8; i++) {
     const m = new THREE2.MeshStandardMaterial({ color: 2228224, emissive: i < 6 ? 8257386 : 16726815, emissiveIntensity: 0 });
     const led = new THREE2.Mesh(new THREE2.BoxGeometry(0.012, 6e-3, 0.012), m);
-    led.position.set(-0.3 + i * 0.018, 0.151, -0.16);
+    led.position.set(-0.3 + i * 0.018, 0.136, -0.16);
     g.add(led);
     meters.push(m);
   }
@@ -726,12 +726,18 @@ function makeKeys() {
   const st = stand(0.86, 0.9);
   st.position.y = -0.86;
   g.add(st);
+  name.rotation.y = Math.PI;
+  name.position.z = -0.231;
+  const turn = new THREE2.Group();
+  turn.rotation.y = Math.PI;
+  while (g.children.length) turn.add(g.children[0]);
+  g.add(turn);
   let lastKeys = [];
   return {
     name: "keys",
     group: g,
     jack,
-    focus: V2(0.15, 0.1, 0.06),
+    focus: V2(-0.15, 0.1, -0.06),
     size: 0.9,
     keyWorld: (i, out) => kb.keys[i].pivot.children[0].getWorldPosition(out),
     pressed: () => lastKeys,
