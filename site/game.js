@@ -191,7 +191,7 @@ function person(spec) {
   P.hipY = 0.925 * s;
   return P;
 }
-function spheresShell(parent, material, { n, r, rad, yMin, yMax, back = 0, seed = 3, cy = 0 }) {
+function spheresShell(parent, material, { n, r, rad, yMin, yMax, back = 0, seed = 3, cy = 0, openFront = false }) {
   let k = seed;
   const rnd = () => (k = k * 16807 % 2147483647) / 2147483647;
   const geo = new THREE.SphereGeometry(1, 10, 8);
@@ -199,6 +199,7 @@ function spheresShell(parent, material, { n, r, rad, yMin, yMax, back = 0, seed 
     const a = rnd() * Math.PI * 2, y = yMin + rnd() * (yMax - yMin);
     const z = Math.cos(a), x = Math.sin(a);
     if (z > 0.55 && y > cy - 0.02 && y < cy + 0.09) continue;
+    if (openFront && z > 0.2 && y < cy + 0.09) continue;
     const rr = rad * (y < cy ? 1.08 : Math.sqrt(Math.max(0.05, 1 - ((y - cy) / (rad * 1.25)) ** 2)));
     mesh(geo, material, V(x * rr, y, z * rr - back * (y < cy ? 1 : 0)), parent, { scale: [r * (0.8 + rnd() * 0.5), r * (0.8 + rnd() * 0.5), r * (0.8 + rnd() * 0.5)] });
   }
@@ -308,9 +309,7 @@ var LOOKS = {
         for (const k of ["L", "R"]) P.legs[k].shin.ride(mesh(new THREE.CylinderGeometry(0.062 * s, 0.062 * s, 0.05 * s, 12), std(8230842, { roughness: 0.9 }), null, P.root), 0.88);
         const h = P.head, hy = 0.15 * s;
         cap(0.112 * s, hair, 1.25, h, V(0, hy, -4e-3));
-        spheresShell(h, hair, { n: 70, r: 0.034 * s, rad: 0.115 * s, yMin: hy - 0.24 * s, yMax: hy + 0.13 * s, back: 0.02 * s, cy: hy, seed: 11 });
-        spheresShell(h, hair, { n: 14, r: 0.026 * s, rad: 0.085 * s, yMin: hy - 0.11 * s, yMax: hy - 0.06 * s, cy: hy + 0.2, seed: 5 });
-        mesh(new THREE.SphereGeometry(0.03 * s, 12, 10), std(9076854, { roughness: 0.95 }), V(0, hy - 0.105 * s, 0.07 * s), h);
+        spheresShell(h, hair, { n: 70, r: 0.034 * s, rad: 0.115 * s, yMin: hy - 0.24 * s, yMax: hy + 0.13 * s, back: 0.02 * s, cy: hy, seed: 11, openFront: true });
       }
     };
   },
@@ -349,7 +348,7 @@ var LOOKS = {
     };
   }
 };
-var STANDS = { pads: [0.02, -0.34], keys: [-0.05, -0.29], bass: [0.06, -0.17], mic: [0, -0.3], decks: [0.03, -0.32] };
+var STANDS = { pads: [0.02, -0.34], keys: [-0.05, -0.29], bass: [0.06, -0.17], mic: [0, -0.3], decks: [-0.04, -0.36] };
 function createBand({ scene, inst, spots, stageY }) {
   const players = {};
   for (const name of Object.keys(LOOKS)) {
@@ -366,8 +365,8 @@ function createBand({ scene, inst, spots, stageY }) {
   scene.updateMatrixWorld(true);
   const local = (name, w) => players[name].P.root.worldToLocal(w.clone());
   const T = V();
-  players.pads.homeL.copy(local("pads", inst.pads.padWorld(10, T)));
-  players.pads.homeR.copy(local("pads", inst.pads.padWorld(9, T)));
+  players.pads.homeL.copy(local("pads", inst.pads.padWorld(9, T)));
+  players.pads.homeR.copy(local("pads", inst.pads.padWorld(10, T)));
   players.keys.homeL.copy(local("keys", inst.keys.keyWorld(11, T)));
   players.keys.homeR.copy(local("keys", inst.keys.keyWorld(27, T)));
   for (const n of ["pads", "keys"]) {
@@ -445,7 +444,7 @@ function createBand({ scene, inst, spots, stageY }) {
       return { side: "LR", L: a, R: b };
     }
     const c = pts.reduce((a, b) => a.add(b), V()).divideScalar(pts.length);
-    const left = name === "pads" ? idx.filter((i) => i % 4 >= 2).length * 2 >= idx.length : c.x > (pl.homeL.x + pl.homeR.x) / 2;
+    const left = name === "pads" ? idx.filter((i) => i % 4 < 2).length * 2 >= idx.length : c.x > (pl.homeL.x + pl.homeR.x) / 2;
     return left ? { side: "L", L: c } : { side: "R", R: c };
   }
   return {
@@ -672,12 +671,16 @@ function makePads() {
   const st = stand(0.92, 0.6);
   st.position.y = -0.92;
   g.add(st);
+  const turn = new THREE2.Group();
+  turn.rotation.y = Math.PI;
+  while (g.children.length) turn.add(g.children[0]);
+  g.add(turn);
   let lastPads = [];
   return {
     name: "pads",
     group: g,
     jack,
-    focus: V2(0, 0.09, 0.02),
+    focus: V2(0, 0.09, -0.02),
     size: 0.5,
     padWorld: (i, out) => pads[i].mesh.getWorldPosition(out),
     pressed: () => lastPads,
@@ -991,60 +994,157 @@ function makeMic() {
 }
 function makeDecks() {
   const g = new THREE2.Group();
-  const body = new THREE2.Mesh(new RoundedBoxGeometry(0.46, 0.1, 0.36, 3, 0.012), new THREE2.MeshStandardMaterial({ color: 1842206, metalness: 0.6, roughness: 0.35 }));
-  body.position.y = 0.05;
-  body.castShadow = true;
-  g.add(body);
-  const platter = new THREE2.Group();
-  platter.position.set(-0.04, 0.105, 0);
-  g.add(platter);
-  const rim = new THREE2.Mesh(new THREE2.CylinderGeometry(0.155, 0.155, 0.012, 48), new THREE2.MeshStandardMaterial({ color: 12105912, metalness: 1, roughness: 0.25 }));
-  platter.add(rim);
-  const vinyl = new THREE2.Mesh(new THREE2.CylinderGeometry(0.148, 0.148, 4e-3, 64), new THREE2.MeshStandardMaterial({ color: 526344, roughness: 0.25, metalness: 0.2 }));
-  vinyl.position.y = 8e-3;
-  platter.add(vinyl);
-  const label = new THREE2.Mesh(new THREE2.CylinderGeometry(0.045, 0.045, 5e-3, 32), new THREE2.MeshStandardMaterial({ color: 15921386, roughness: 0.6 }));
-  label.position.y = 9e-3;
-  platter.add(label);
-  const dot = new THREE2.Mesh(new THREE2.BoxGeometry(0.03, 6e-3, 0.01), new THREE2.MeshStandardMaterial({ color: 13115675 }));
-  dot.position.set(0.025, 0.012, 0);
-  platter.add(dot);
-  const armP = new THREE2.Group();
-  armP.position.set(0.16, 0.13, -0.12);
-  g.add(armP);
-  const arm = new THREE2.Mesh(new THREE2.CylinderGeometry(5e-3, 5e-3, 0.24, 8), new THREE2.MeshStandardMaterial({ color: 13421772, metalness: 1, roughness: 0.2 }));
-  arm.rotation.x = Math.PI / 2;
-  arm.position.z = 0.12;
-  armP.add(arm);
-  armP.rotation.y = 0.35;
-  const strobe = new THREE2.MeshStandardMaterial({ color: 2228224, emissive: 16734762, emissiveIntensity: 0.5 });
-  const sl = new THREE2.Mesh(new THREE2.CylinderGeometry(0.012, 0.012, 0.02, 12), strobe);
-  sl.position.set(-0.2, 0.11, 0.15);
-  g.add(sl);
-  const jack = jackOn(g, V2(0.245, 0.05, 0.1));
+  const shell = new THREE2.MeshStandardMaterial({ color: 1710620, metalness: 0.55, roughness: 0.4 });
+  const face = new THREE2.MeshStandardMaterial({ color: 1118483, metalness: 0.3, roughness: 0.55 });
+  const silver = new THREE2.MeshStandardMaterial({ color: 12105912, metalness: 1, roughness: 0.25 });
+  const knobM = new THREE2.MeshStandardMaterial({ color: 2763309, metalness: 0.4, roughness: 0.5 });
+  const capM = new THREE2.MeshStandardMaterial({ color: 14276303, roughness: 0.5 });
+  const slot = (w, d, x, z, parent) => {
+    const m = new THREE2.Mesh(new THREE2.BoxGeometry(w, 4e-3, d), new THREE2.MeshBasicMaterial({ color: 328965 }));
+    m.position.set(x, 0.082, z);
+    parent.add(m);
+    return m;
+  };
+  const slab = new THREE2.Mesh(new RoundedBoxGeometry(1, 0.03, 0.46, 2, 8e-3), new THREE2.MeshStandardMaterial({ color: 2827296, roughness: 0.8 }));
+  slab.position.y = -0.015;
+  g.add(slab);
+  const wave = waveformTexture();
+  const players = [-1, 1].map((side) => {
+    const u = new THREE2.Group();
+    u.position.x = side * 0.33;
+    g.add(u);
+    const body = new THREE2.Mesh(new RoundedBoxGeometry(0.3, 0.08, 0.42, 3, 0.012), shell);
+    body.position.y = 0.04;
+    body.castShadow = true;
+    u.add(body);
+    const jog = new THREE2.Group();
+    jog.position.set(-0.01, 0.084, 0.05);
+    u.add(jog);
+    jog.add(new THREE2.Mesh(new THREE2.CylinderGeometry(0.105, 0.108, 0.014, 48), silver));
+    const top = new THREE2.Mesh(new THREE2.CylinderGeometry(0.094, 0.094, 6e-3, 48), face);
+    top.position.y = 8e-3;
+    jog.add(top);
+    const ringM = new THREE2.MeshStandardMaterial({ color: 661536, emissive: 3848447, emissiveIntensity: 0.6 });
+    const disp = new THREE2.Mesh(new THREE2.CylinderGeometry(0.034, 0.034, 4e-3, 32), ringM);
+    disp.position.y = 0.012;
+    jog.add(disp);
+    const mark = new THREE2.Mesh(new THREE2.BoxGeometry(4e-3, 4e-3, 0.03), new THREE2.MeshBasicMaterial({ color: 15921386 }));
+    mark.position.set(0, 0.013, 0.065);
+    jog.add(mark);
+    const screen = new THREE2.Mesh(new THREE2.PlaneGeometry(0.2, 0.09), new THREE2.MeshBasicMaterial({ map: wave, toneMapped: false }));
+    screen.position.set(-0.01, 0.1, -0.14);
+    screen.rotation.x = -Math.PI / 2 + 0.55;
+    u.add(screen);
+    const bezel = new THREE2.Mesh(new THREE2.BoxGeometry(0.22, 0.012, 0.11), face);
+    bezel.position.set(-0.01, 0.092, -0.14);
+    bezel.rotation.x = 0.55;
+    u.add(bezel);
+    const btn = (color, x, z) => {
+      const m = new THREE2.MeshStandardMaterial({ color: 1118481, emissive: color, emissiveIntensity: 0.4 });
+      const b = new THREE2.Mesh(new THREE2.CylinderGeometry(0.018, 0.018, 0.01, 20), m);
+      b.position.set(x, 0.085, z);
+      u.add(b);
+      return m;
+    };
+    const play = btn(3997546, -0.11, 0.17), cue = btn(16752672, -0.11, 0.125);
+    slot(0.01, 0.15, 0.125, 0.07, u);
+    const pitch = new THREE2.Mesh(new THREE2.BoxGeometry(0.03, 0.014, 0.018), capM);
+    pitch.position.set(0.125, 0.09, 0.07);
+    u.add(pitch);
+    return { jog, play, cue, ringM };
+  });
+  const mix = new THREE2.Group();
+  g.add(mix);
+  const mb = new THREE2.Mesh(new RoundedBoxGeometry(0.34, 0.08, 0.42, 3, 0.012), shell);
+  mb.position.y = 0.04;
+  mb.scale.x = 0.95;
+  mix.add(mb);
+  for (const cx of [-0.06, 0.06]) {
+    for (let k = 0; k < 4; k++) {
+      const kn = new THREE2.Mesh(new THREE2.CylinderGeometry(0.013, 0.015, 0.016, 16), knobM);
+      kn.position.set(cx, 0.088, -0.15 + k * 0.045);
+      mix.add(kn);
+    }
+    slot(8e-3, 0.1, cx, 0.09, mix);
+    const fader = new THREE2.Mesh(new THREE2.BoxGeometry(0.026, 0.016, 0.014), capM);
+    fader.position.set(cx, 0.09, 0.07);
+    mix.add(fader);
+  }
+  slot(0.1, 8e-3, 0, 0.175, mix);
+  const xf = new THREE2.Mesh(new THREE2.BoxGeometry(0.016, 0.016, 0.026), capM);
+  xf.position.set(0, 0.09, 0.175);
+  mix.add(xf);
+  const leds = [];
+  for (const cx of [-0.012, 0.012]) for (let k = 0; k < 9; k++) {
+    const m = new THREE2.MeshStandardMaterial({ color: 328965, emissive: k > 7 ? 16722463 : k > 5 ? 16756768 : 3997546, emissiveIntensity: 0.05 });
+    const l = new THREE2.Mesh(new THREE2.BoxGeometry(8e-3, 4e-3, 8e-3), m);
+    l.position.set(cx, 0.083, 0.03 - k * 0.012);
+    mix.add(l);
+    leds.push({ m, k });
+  }
+  const jack = jackOn(g, V2(0.49, 0.04, 0.1));
   jack.node.rotation.y = Math.PI / 2;
-  const st = stand(0.92, 0.6);
+  const st = stand(0.92, 0.85);
   st.position.y = -0.92;
   g.add(st);
-  let scratch = 0;
+  const turn = new THREE2.Group();
+  turn.rotation.y = Math.PI;
+  while (g.children.length) turn.add(g.children[0]);
+  g.add(turn);
+  const platter = players[0].jog;
+  let scratch = 0, flash = 0;
   return {
     name: "decks",
     group: g,
     jack,
-    focus: V2(0.02, 0.1, 0.02),
-    size: 0.5,
+    focus: V2(0.05, 0.1, -0.02),
+    size: 0.62,
     platterWorld: (out) => platter.getWorldPosition(out),
-    cueWorld: (target, out) => platter.localToWorld(out.set(0.07, 0.03, 0.06)),
+    cueWorld: (target, out) => platter.localToWorld(out.set(0.05, 0.02, 0.04)),
     hit(target, grade, power) {
       scratch = power;
-      strobe.emissiveIntensity = 2.5;
+      flash = 1;
     },
     idle(dt, music) {
       scratch = Math.max(0, scratch - dt * 3);
-      platter.rotation.y -= dt * (music.playing ? 3.49 : 0) * (1 - scratch * 1.8);
-      strobe.emissiveIntensity = Math.max(0.5, strobe.emissiveIntensity - dt * 5);
+      flash = Math.max(0, flash - dt * 4);
+      const spin = music.playing ? 3.49 : 0;
+      platter.rotation.y -= dt * spin * (1 - scratch * 1.8);
+      players[1].jog.rotation.y -= dt * spin;
+      const pulse = Math.max(0, 1 - (music.beatPhase || 0) * 3);
+      for (const P of players) {
+        P.play.emissiveIntensity = 0.5 + 1.5 * pulse;
+        P.ringM.emissiveIntensity = 0.5 + 1.2 * flash;
+      }
+      players[0].cue.emissiveIntensity = 0.4 + 2 * flash;
+      const lvl = Math.min(1, 0.35 + 0.5 * (music.energy || 0) + 0.4 * (music.kick || 0));
+      for (const L of leds) L.m.emissiveIntensity = L.k / 9 < lvl ? 2.2 : 0.05;
     }
   };
+}
+function waveformTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 112;
+  const g = c.getContext("2d");
+  g.fillStyle = "#05070c";
+  g.fillRect(0, 0, 256, 112);
+  let s = 9;
+  const r = () => (s = s * 16807 % 2147483647) / 2147483647;
+  for (let x = 6; x < 250; x += 2) {
+    const h = 6 + r() * 26 * (0.6 + 0.4 * Math.sin(x / 19));
+    g.fillStyle = x < 128 ? "#ff9a3c" : "#3ab8ff";
+    g.fillRect(x, 44 - h, 1.5, h * 2);
+  }
+  g.fillStyle = "#f2f0ea";
+  g.fillRect(127, 8, 2, 72);
+  g.fillStyle = "#9aa4b0";
+  g.fillRect(6, 92, 244, 4);
+  g.fillStyle = "#ff9a3c";
+  g.fillRect(6, 92, 110, 4);
+  const t = new THREE2.CanvasTexture(c);
+  t.colorSpace = THREE2.SRGBColorSpace;
+  return t;
 }
 function createWorld(canvas2) {
   const renderer = new THREE2.WebGLRenderer({ canvas: canvas2, antialias: true, powerPreference: "high-performance" });
@@ -1234,7 +1334,7 @@ function createWorld(canvas2) {
     pads: { p: V2(-1, STAGE_Y + 0.92, -0.3), ry: 0.1 },
     mic: { p: V2(0.35, STAGE_Y + 1.32, 0.35), ry: 0 },
     keys: { p: V2(1.55, STAGE_Y + 0.86, -0.35), ry: -0.12 },
-    decks: { p: V2(3.2, STAGE_Y + 0.92, -0.75), ry: -0.35 }
+    decks: { p: V2(3, STAGE_Y + 0.92, -0.75), ry: -0.35 }
   };
   for (const [n, s] of Object.entries(spots)) {
     const I = inst[n];
@@ -1279,14 +1379,15 @@ function createWorld(canvas2) {
     I.jackWorld = jack;
   });
   const band = createBand({ scene, inst, spots, stageY: STAGE_Y });
-  const ringG = new THREE2.RingGeometry(0.86, 1, 56), cues = [];
+  const ringG = new THREE2.RingGeometry(0.86, 1, 56), goalG = new THREE2.RingGeometry(0.93, 1, 56), cues = [];
   for (let i = 0; i < 6; i++) {
     const ring = new THREE2.Mesh(ringG, new THREE2.MeshBasicMaterial({ color: 16777215, transparent: true, depthTest: false, depthWrite: false, blending: THREE2.AdditiveBlending }));
     const dot = new THREE2.Sprite(new THREE2.SpriteMaterial({ color: 16777215, transparent: true, depthTest: false, depthWrite: false, blending: THREE2.AdditiveBlending }));
-    ring.renderOrder = dot.renderOrder = 20;
-    ring.visible = dot.visible = false;
-    scene.add(ring, dot);
-    cues.push({ ring, dot });
+    const goal = new THREE2.Mesh(goalG, new THREE2.MeshBasicMaterial({ color: 16777215, transparent: true, depthTest: false, depthWrite: false, blending: THREE2.AdditiveBlending }));
+    ring.renderOrder = dot.renderOrder = goal.renderOrder = 20;
+    ring.visible = dot.visible = goal.visible = false;
+    scene.add(ring, dot, goal);
+    cues.push({ ring, dot, goal });
   }
   const rim = new THREE2.SpotLight(16724064, 0, 9, 0.9, 0.6, 1.3);
   rim.position.set(0, 3.3, -2.3);
@@ -1410,6 +1511,8 @@ function createWorld(canvas2) {
     if (!A) return { pos: V2(0.4, 2.2, 5.4), look: V2(0, 1, -1) };
     const { head: H2, fwd: F, right: R } = A, up = V2(0, 1, 0), k = portrait ? 1.25 : 1;
     const P = (...terms) => terms.reduce((acc, [v, m]) => acc.add(v.clone().multiplyScalar(m)), H2.clone());
+    if (kind === "hero" && I.name === "decks")
+      return { pos: P([F, 1.2 * k], [R, -0.1 + drift], [up, 0.05]), look: H2.clone().lerp(f, 0.5), fov: 46 };
     if (kind === "hero") {
       const side = I.name === "keys" || I.name === "decks" ? -1 : 1;
       const tall = I.name === "bass" || I.name === "mic";
@@ -1459,8 +1562,26 @@ function createWorld(canvas2) {
     const look = c.clone().add(up.multiplyScalar(pos.distanceTo(c) * Math.tan(halfV) * 0.2));
     return { pos, look };
   }
+  const probe = new THREE2.PerspectiveCamera();
+  function keepCue(want, I, kind) {
+    if (!I.cueWorld || kind === "enter" || kind === "rise" || kind === "drop" || kind === "wide") return want;
+    const spot = I.cueWorld({}, V2());
+    probe.fov = want.fov || 46;
+    probe.aspect = camera.aspect;
+    probe.updateProjectionMatrix();
+    for (let i = 0; i < 12; i++) {
+      probe.position.copy(want.pos);
+      probe.lookAt(want.look);
+      probe.updateMatrixWorld();
+      const n = spot.clone().project(probe);
+      if (n.z < 1 && Math.abs(n.x) < 0.7 && n.y > -0.62 && n.y < 0.45) break;
+      want.look.lerp(spot, 0.2);
+      want.pos.add(want.pos.clone().sub(spot).setY(0).normalize().multiplyScalar(0.06));
+    }
+    return want;
+  }
   function placeCamera(kind, I, k, now) {
-    const want = framing(kind, I, k, camera.aspect);
+    const want = keepCue(framing(kind, I, k, camera.aspect), I, kind);
     if (!cam.to || cam.kind !== kind || cam.inst !== I.name) {
       cam.from = cam.to ? { pos: camera.position.clone(), look: cam.look.clone() } : null;
       cam.t0 = now;
@@ -1695,36 +1816,43 @@ function createWorld(canvas2) {
       }
       placeCamera(shot.kind, inst[shot.inst] || inst.pads, shotK, now);
       let nc = 0;
+      const cued = /* @__PURE__ */ new Set();
       for (const a of inView) {
         const I = inst[a.target.inst || shot.inst];
         if (!I?.cueWorld || nc >= cues.length) continue;
         const outcome = state.outcomes.get(a.target.id);
         if (outcome === "hit" || a.u < 0) continue;
+        const dead = outcome === "miss", late = Math.max(0, a.dt);
+        if (dead && late > 0.35) continue;
+        if (!dead && cued.has(I.name)) continue;
+        if (!dead) cued.add(I.name);
         const C2 = cues[nc++], at = I.cueWorld(a.target, V2());
-        const u = Math.min(1, a.u), dead = outcome === "miss", late = Math.max(0, a.dt);
-        if (dead && late > 0.35) {
-          C2.ring.visible = C2.dot.visible = false;
-          continue;
-        }
         if (!C2.dot.material.map) {
           C2.dot.material.map = glowT;
           C2.dot.material.needsUpdate = true;
         }
+        const u = Math.min(1, a.u), v = clamp012((u - 0.5) / 0.5);
         const scale = Math.min(2.2, Math.max(1, camera.position.distanceTo(at) / 1.6)) * (a.target.big ? 1.25 : 1);
-        const R = 0.042 * scale * (I.cueSize || 1), grow = I.cueSize ? 1.6 : 3.2, beat = u * 4, tick = Math.exp(-(beat - Math.floor(beat)) * 9) * (u < 0.999 ? 1 : 0);
-        const col = dead ? red : u >= 0.999 ? white : jackCol;
-        C2.ring.position.copy(at);
-        C2.ring.quaternion.copy(camera.quaternion);
-        C2.ring.scale.setScalar(R * (1 + grow * (1 - u)) * (1 + 0.12 * tick));
+        const R = 0.05 * scale * (I.cueSize || 1), grow = 2.2, beat = v * 2, tick = Math.exp(-(beat - Math.floor(beat)) * 9) * (v < 0.999 ? 1 : 0);
+        const now2 = v >= 0.97, fade = dead ? 1 - late / 0.35 : 1;
+        const col = dead ? red : now2 ? white : jackCol;
+        for (const m of [C2.ring, C2.goal]) {
+          m.position.copy(at);
+          m.quaternion.copy(camera.quaternion);
+        }
+        C2.goal.scale.setScalar(R * (now2 ? 1.12 : 1));
+        C2.goal.material.color.copy(dead ? red : white);
+        C2.goal.material.opacity = clamp012(u * 2.5) * (now2 ? 1 : 0.5) * fade;
+        C2.ring.scale.setScalar(R * (1 + grow * (1 - v)) * (1 + 0.1 * tick));
         C2.ring.material.color.copy(col);
-        C2.ring.material.opacity = clamp012(u * 3) * (0.55 + 0.45 * tick) * (dead ? 1 - late / 0.35 : 1);
+        C2.ring.material.opacity = (v > 0 ? clamp012(v * 4) : 0) * (0.7 + 0.3 * tick) * fade;
         C2.dot.position.copy(at);
-        C2.dot.scale.setScalar(R * (1.6 + 1.6 * u * u + (u >= 0.999 ? 1.2 : 0)));
+        C2.dot.scale.setScalar(R * (1.2 + 1.2 * v * v + (now2 ? 1.6 : 0)));
         C2.dot.material.color.copy(col);
-        C2.dot.material.opacity = clamp012(u * 2) * (dead ? 1 - late / 0.35 : 1);
-        C2.ring.visible = C2.dot.visible = true;
+        C2.dot.material.opacity = clamp012(u * 2) * (0.35 + 0.65 * v) * fade;
+        C2.ring.visible = C2.dot.visible = C2.goal.visible = true;
       }
-      for (let i = nc; i < cues.length; i++) cues[i].ring.visible = cues[i].dot.visible = false;
+      for (let i = nc; i < cues.length; i++) cues[i].ring.visible = cues[i].dot.visible = cues[i].goal.visible = false;
       composer.render();
     }
   };
@@ -1916,6 +2044,9 @@ function createHud(renderer) {
     setHealth(h) {
       S.health = h;
     },
+    hint(k) {
+      S.hint = Math.max(0, Math.min(1, k));
+    },
     gameOver(score) {
       S.over = { score, k: 0 };
       S.standing = null;
@@ -1945,17 +2076,6 @@ function createHud(renderer) {
       const comboCol = S.comboRed > 0 ? "#c8211b" : "#141414";
       text(`\xD7${S.combo}`, st.x + st.w * 0.68 + sh, st.y + ph * 0.52, ph * (0.55 + grow + 0.15 * S.comboPop), comboCol, "center", 0.02);
       text(`\xD7${S.mult.toFixed(1)}`, st.x + st.w - 12 * u, st.y + ph * 0.52, ph * (0.42 + 0.2 * S.multFlare), S.multFlare > 0.1 ? "#c8211b" : "#3a3a3a", "right", -0.03);
-      S.healthLag += (S.health - S.healthLag) * Math.min(1, dt * (S.healthLag > S.health ? 2.5 : 8));
-      const hx = st.x + 6 * u, hy = st.y + ph + 8 * u, hw = st.w * 0.62, hh = 11 * u;
-      g.fillStyle = "rgba(0,0,0,0.45)";
-      g.fillRect(hx, hy, hw, hh);
-      const low = S.health < 0.3;
-      const pulse = low ? 0.5 + 0.5 * Math.sin(beat * Math.PI * 2) : 0;
-      if (S.healthLag > S.health) {
-        g.fillStyle = "#ff8a7a";
-        g.fillRect(hx, hy, hw * S.healthLag, hh);
-      }
-      tape(hx, hy, Math.max(2, hw * S.health), hh, low ? `rgba(255,${40 + 60 * pulse},30,1)` : "#ffb347");
       S.pops = S.pops.filter((p) => (p.life -= dt * 1.6) > 0);
       for (const p of S.pops) {
         const k = 1 - p.life, s = p.big * (k < 0.15 ? 0.6 + k * 4 : 1.2 - Math.min(0.2, k - 0.15));
@@ -1989,6 +2109,16 @@ function createHud(renderer) {
         else text(m.text, st.x + st.w * 0.68, st.y + ph + 34 * u, 24 * u * (1 + (1 - m.life) * 0.2), "#b8ff3d", "center", -0.03, Math.min(1, m.life * 2));
       }
       S.shake = Math.max(0, S.shake - dt / 0.15);
+      if (S.hint > 0 && !S.over && !S.finish) {
+        const portrait = H > W, line = ["tap or press any key", "when the ring closes"];
+        const px = 24 * u, hw = Math.min(W * 0.86, 330 * u), hh = px * 2.9, hy = H * 0.8 - hh / 2;
+        g.save();
+        g.globalAlpha = S.hint;
+        tape(W / 2 - hw / 2, hy, hw, hh, "#d9d2bd", 0.015);
+        g.restore();
+        text(line[0], W / 2, hy + hh * 0.32, px, "#141414", "center", 0.015, S.hint);
+        text(line[1], W / 2, hy + hh * 0.7, px, "#141414", "center", 0.015, S.hint);
+      }
       const end = S.over || S.finish;
       if (end) {
         end.k += dt;
@@ -2272,17 +2402,6 @@ async function boot() {
   const setHealth = (h) => {
     health = Math.max(0, Math.min(1, h));
     hud.setHealth(health);
-    if (health < 0.3 && !warned) {
-      warned = true;
-      sfx.warn();
-    }
-    if (health >= 0.35) warned = false;
-    if (health <= 0 && !over) {
-      over = true;
-      overAt = performance.now();
-      PM.gameOver();
-      hud.gameOver(PM.judge()?.score ?? 0);
-    }
   };
   const restart = () => {
     over = false;
@@ -2349,6 +2468,20 @@ async function boot() {
     const hz = 320 * Math.pow(2e4 / 320, open * open * (3 - 2 * open));
     hall.frequency.setTargetAtTime(hz, ctx.currentTime, 0.06);
   }
+  const STEMS_OF = { pads: ["drums"], bass: ["bass"], mic: ["vocals"], keys: ["piano", "guitar"], decks: ["other"] };
+  let focusAt = 0;
+  function focusStem(name) {
+    const now = ctx.currentTime;
+    if (now - focusAt < 0.2 || !player.bed) return;
+    focusAt = now;
+    const up = STEMS_OF[name] || [];
+    for (const n of player.names || []) {
+      const g = player.bed[n]?.gain;
+      if (!g) continue;
+      const want = !name ? 1 : up.includes(n) ? 1.35 : 0.62;
+      if (Math.abs(g.value - want) > 0.02) g.setTargetAtTime(want, now, 0.25);
+    }
+  }
   let last = performance.now();
   function frame(nowMs) {
     requestAnimationFrame(frame);
@@ -2375,7 +2508,9 @@ async function boot() {
     }
     const music = hearing(t, beat);
     music.beatIndex = Math.floor(beat?.beat ?? 0);
-    world.frame({ t, dt, now: nowMs / 1e3, music, shot, shotK, shotIndex: i, inView, health, frozen: over });
+    focusStem(entering || ["wide", "rise", "drop"].includes(shot.kind) ? null : shot.inst);
+    hud.hint(entering ? 1 : t < enterEnd + 6 ? 1 - (t - enterEnd) / 6 : 0);
+    world.frame({ t, dt, now: nowMs / 1e3, music, shot, shotK, shotIndex: i, inView, health: 1, frozen: over });
     hud.draw(dt, beat?.phase ?? 0);
     hud.render();
   }

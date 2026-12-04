@@ -63,6 +63,7 @@ export function createHud(renderer) {
     },
     empty(at) { if (at) S.marks.push({ x: at.x, y: at.y, life: 0.5, small: true }); },
     setHealth(h) { S.health = h; },
+    hint(k) { S.hint = Math.max(0, Math.min(1, k)); },
     gameOver(score) { S.over = { score, k: 0 }; S.standing = null; },
     finish(score) { S.finish = { score, k: 0 }; },
     standing(s) { S.standing = s ? { s, k: 0 } : null; },
@@ -82,14 +83,6 @@ export function createHud(renderer) {
       const comboCol = S.comboRed > 0 ? '#c8211b' : '#141414';
       text(`×${S.combo}`, st.x + st.w * 0.68 + sh, st.y + ph * 0.52, ph * (0.55 + grow + 0.15 * S.comboPop), comboCol, 'center', 0.02);
       text(`×${S.mult.toFixed(1)}`, st.x + st.w - 12 * u, st.y + ph * 0.52, ph * (0.42 + 0.2 * S.multFlare), S.multFlare > 0.1 ? '#c8211b' : '#3a3a3a', 'right', -0.03);
-      // health: a strip of red tape that tears shorter, under the score
-      S.healthLag += (S.health - S.healthLag) * Math.min(1, dt * (S.healthLag > S.health ? 2.5 : 8));
-      const hx = st.x + 6 * u, hy = st.y + ph + 8 * u, hw = st.w * 0.62, hh = 11 * u;
-      g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(hx, hy, hw, hh);
-      const low = S.health < 0.3;
-      const pulse = low ? 0.5 + 0.5 * Math.sin(beat * Math.PI * 2) : 0;
-      if (S.healthLag > S.health) { g.fillStyle = '#ff8a7a'; g.fillRect(hx, hy, hw * S.healthLag, hh); }
-      tape(hx, hy, Math.max(2, hw * S.health), hh, low ? `rgba(255,${40 + 60 * pulse},30,1)` : '#ffb347');
       // grade pops beside the jack that was hit
       S.pops = S.pops.filter((p) => (p.life -= dt * 1.6) > 0);
       for (const p of S.pops) {
@@ -111,6 +104,14 @@ export function createHud(renderer) {
       // milestone under the strip
       if (S.milestone) { const m = S.milestone; m.life -= dt * 0.8; if (m.life <= 0) S.milestone = null; else text(m.text, st.x + st.w * 0.68, st.y + ph + 34 * u, 24 * u * (1 + (1 - m.life) * 0.2), '#b8ff3d', 'center', -0.03, Math.min(1, m.life * 2)); }
       S.shake = Math.max(0, S.shake - dt / 0.15);
+      // how to play, while you walk in: one line on tape near the bottom
+      if (S.hint > 0 && !S.over && !S.finish) {
+        const portrait = H > W, line = ['tap or press any key', 'when the ring closes'];
+        const px = 24 * u, hw = Math.min(W * 0.86, 330 * u), hh = px * 2.9, hy = H * 0.8 - hh / 2;
+        g.save(); g.globalAlpha = S.hint; tape(W / 2 - hw / 2, hy, hw, hh, '#d9d2bd', 0.015); g.restore();
+        text(line[0], W / 2, hy + hh * 0.32, px, '#141414', 'center', 0.015, S.hint);
+        text(line[1], W / 2, hy + hh * 0.7, px, '#141414', 'center', 0.015, S.hint);
+      }
       // game over: a long strip of tape across the frame, then the board
       const end = S.over || S.finish;
       if (end) {

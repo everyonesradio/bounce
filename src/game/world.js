@@ -121,9 +121,12 @@ function makePads() {
   const jack = jackOn(g, V(-0.245, 0.045, 0.12));
   jack.node.rotation.y = -Math.PI / 2;
   const st = stand(0.92, 0.6); st.position.y = -0.92; g.add(st);
+  const turn = new THREE.Group(); turn.rotation.y = Math.PI; // pads & screen toward the player, the back toward the crowd
+  while (g.children.length) turn.add(g.children[0]);
+  g.add(turn);
   let lastPads = [];
   return {
-    name: 'pads', group: g, jack, focus: V(0.0, 0.09, 0.02), size: 0.5,
+    name: 'pads', group: g, jack, focus: V(0.0, 0.09, -0.02), size: 0.5,
     padWorld: (i, out) => pads[i].mesh.getWorldPosition(out),
     pressed: () => lastPads,
     cue: (target) => padsOf(target),
@@ -323,39 +326,88 @@ function makeMic() {
   };
 }
 
+// The DJ's booth as clubs set it up: two players, each a big jog wheel under a waveform screen with play and cue at the
+// front corner and a tempo fader down the side, either side of a two-channel mixer (EQ knobs, channel faders, crossfader,
+// level meters). The left jog is the one he works, and the one the cue lands on.
 function makeDecks() {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.1, 0.36, 3, 0.012), new THREE.MeshStandardMaterial({ color: 0x1c1c1e, metalness: 0.6, roughness: 0.35 }));
-  body.position.y = 0.05; body.castShadow = true; g.add(body);
-  const platter = new THREE.Group(); platter.position.set(-0.04, 0.105, 0); g.add(platter);
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.155, 0.012, 48), new THREE.MeshStandardMaterial({ color: 0xb8b8b8, metalness: 1, roughness: 0.25 }));
-  platter.add(rim);
-  const vinyl = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.148, 0.004, 64), new THREE.MeshStandardMaterial({ color: 0x080808, roughness: 0.25, metalness: 0.2 }));
-  vinyl.position.y = 0.008; platter.add(vinyl);
-  const label = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.005, 32), new THREE.MeshStandardMaterial({ color: 0xf2f0ea, roughness: 0.6 }));
-  label.position.y = 0.009; platter.add(label);
-  const dot = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.006, 0.01), new THREE.MeshStandardMaterial({ color: 0xc8211b }));
-  dot.position.set(0.025, 0.012, 0); platter.add(dot);
-  const armP = new THREE.Group(); armP.position.set(0.16, 0.13, -0.12); g.add(armP);
-  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.24, 8), new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 1, roughness: 0.2 }));
-  arm.rotation.x = Math.PI / 2; arm.position.z = 0.12; armP.add(arm); armP.rotation.y = 0.35;
-  const strobe = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff5a2a, emissiveIntensity: 0.5 });
-  const sl = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.02, 12), strobe); sl.position.set(-0.2, 0.11, 0.15); g.add(sl);
-  const jack = jackOn(g, V(0.245, 0.05, 0.1));
+  const shell = new THREE.MeshStandardMaterial({ color: 0x1a1a1c, metalness: 0.55, roughness: 0.4 });
+  const face = new THREE.MeshStandardMaterial({ color: 0x111113, metalness: 0.3, roughness: 0.55 });
+  const silver = new THREE.MeshStandardMaterial({ color: 0xb8b8b8, metalness: 1, roughness: 0.25 });
+  const knobM = new THREE.MeshStandardMaterial({ color: 0x2a2a2d, metalness: 0.4, roughness: 0.5 });
+  const capM = new THREE.MeshStandardMaterial({ color: 0xd9d6cf, roughness: 0.5 });
+  const slot = (w, d, x, z, parent) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.004, d), new THREE.MeshBasicMaterial({ color: 0x050505 })); m.position.set(x, 0.082, z); parent.add(m); return m; };
+  const slab = new THREE.Mesh(new RoundedBoxGeometry(1.0, 0.03, 0.46, 2, 0.008), new THREE.MeshStandardMaterial({ color: 0x2b2420, roughness: 0.8 }));
+  slab.position.y = -0.015; g.add(slab);
+  const wave = waveformTexture();
+  const players = [-1, 1].map((side) => {
+    const u = new THREE.Group(); u.position.x = side * 0.33; g.add(u);
+    const body = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.08, 0.42, 3, 0.012), shell); body.position.y = 0.04; body.castShadow = true; u.add(body);
+    const jog = new THREE.Group(); jog.position.set(-0.01, 0.084, 0.05); u.add(jog);
+    jog.add(new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.108, 0.014, 48), silver));
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.094, 0.094, 0.006, 48), face); top.position.y = 0.008; jog.add(top);
+    const ringM = new THREE.MeshStandardMaterial({ color: 0x0a1820, emissive: 0x3ab8ff, emissiveIntensity: 0.6 });
+    const disp = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.004, 32), ringM); disp.position.y = 0.012; jog.add(disp);
+    const mark = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.004, 0.03), new THREE.MeshBasicMaterial({ color: 0xf2f0ea })); mark.position.set(0, 0.013, 0.065); jog.add(mark);
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.09), new THREE.MeshBasicMaterial({ map: wave, toneMapped: false }));
+    screen.position.set(-0.01, 0.1, -0.14); screen.rotation.x = -Math.PI / 2 + 0.55; u.add(screen);
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.012, 0.11), face); bezel.position.set(-0.01, 0.092, -0.14); bezel.rotation.x = 0.55; u.add(bezel);
+    const btn = (color, x, z) => { const m = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: 0.4 }); const b = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.01, 20), m); b.position.set(x, 0.085, z); u.add(b); return m; };
+    const play = btn(0x3cff6a, -0.11, 0.17), cue = btn(0xffa020, -0.11, 0.125);
+    slot(0.01, 0.15, 0.125, 0.07, u);
+    const pitch = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.014, 0.018), capM); pitch.position.set(0.125, 0.09, 0.07); u.add(pitch);
+    return { jog, play, cue, ringM };
+  });
+  // the mixer between them
+  const mix = new THREE.Group(); g.add(mix);
+  const mb = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.08, 0.42, 3, 0.012), shell); mb.position.y = 0.04; mb.scale.x = 0.95; mix.add(mb);
+  for (const cx of [-0.06, 0.06]) {
+    for (let k = 0; k < 4; k++) { const kn = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.015, 0.016, 16), knobM); kn.position.set(cx, 0.088, -0.15 + k * 0.045); mix.add(kn); }
+    slot(0.008, 0.1, cx, 0.09, mix);
+    const fader = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.016, 0.014), capM); fader.position.set(cx, 0.09, 0.07); mix.add(fader);
+  }
+  slot(0.1, 0.008, 0, 0.175, mix);
+  const xf = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.016, 0.026), capM); xf.position.set(0.0, 0.09, 0.175); mix.add(xf);
+  const leds = [];
+  for (const cx of [-0.012, 0.012]) for (let k = 0; k < 9; k++) {
+    const m = new THREE.MeshStandardMaterial({ color: 0x050505, emissive: k > 7 ? 0xff2a1f : k > 5 ? 0xffb020 : 0x3cff6a, emissiveIntensity: 0.05 });
+    const l = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.004, 0.008), m); l.position.set(cx, 0.083, 0.03 - k * 0.012); mix.add(l); leds.push({ m, k });
+  }
+  const jack = jackOn(g, V(0.49, 0.04, 0.1));
   jack.node.rotation.y = Math.PI / 2;
-  const st = stand(0.92, 0.6); st.position.y = -0.92; g.add(st);
-  let scratch = 0;
+  const st = stand(0.92, 0.85); st.position.y = -0.92; g.add(st);
+  const turn = new THREE.Group(); turn.rotation.y = Math.PI; // jogs, faders & screens toward the DJ, the back toward the crowd
+  while (g.children.length) turn.add(g.children[0]);
+  g.add(turn);
+  const platter = players[0].jog;
+  let scratch = 0, flash = 0;
   return {
-    name: 'decks', group: g, jack, focus: V(0.02, 0.1, 0.02), size: 0.5,
+    name: 'decks', group: g, jack, focus: V(0.05, 0.1, -0.02), size: 0.62,
     platterWorld: (out) => platter.getWorldPosition(out),
-    cueWorld: (target, out) => platter.localToWorld(out.set(0.07, 0.03, 0.06)),
-    hit(target, grade, power) { scratch = power; strobe.emissiveIntensity = 2.5; },
+    cueWorld: (target, out) => platter.localToWorld(out.set(0.05, 0.02, 0.04)),
+    hit(target, grade, power) { scratch = power; flash = 1; },
     idle(dt, music) {
-      scratch = Math.max(0, scratch - dt * 3);
-      platter.rotation.y -= dt * (music.playing ? 3.49 : 0) * (1 - scratch * 1.8);
-      strobe.emissiveIntensity = Math.max(0.5, strobe.emissiveIntensity - dt * 5);
+      scratch = Math.max(0, scratch - dt * 3); flash = Math.max(0, flash - dt * 4);
+      const spin = music.playing ? 3.49 : 0;
+      platter.rotation.y -= dt * spin * (1 - scratch * 1.8);
+      players[1].jog.rotation.y -= dt * spin;
+      const pulse = Math.max(0, 1 - (music.beatPhase || 0) * 3);
+      for (const P of players) { P.play.emissiveIntensity = 0.5 + 1.5 * pulse; P.ringM.emissiveIntensity = 0.5 + 1.2 * flash; }
+      players[0].cue.emissiveIntensity = 0.4 + 2 * flash;
+      const lvl = Math.min(1, 0.35 + 0.5 * (music.energy || 0) + 0.4 * (music.kick || 0));
+      for (const L of leds) L.m.emissiveIntensity = L.k / 9 < lvl ? 2.2 : 0.05;
     },
   };
+}
+
+function waveformTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 112; const g = c.getContext('2d');
+  g.fillStyle = '#05070c'; g.fillRect(0, 0, 256, 112);
+  let s = 9; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let x = 6; x < 250; x += 2) { const h = 6 + r() * 26 * (0.6 + 0.4 * Math.sin(x / 19)); g.fillStyle = x < 128 ? '#ff9a3c' : '#3ab8ff'; g.fillRect(x, 44 - h, 1.5, h * 2); }
+  g.fillStyle = '#f2f0ea'; g.fillRect(127, 8, 2, 72);
+  g.fillStyle = '#9aa4b0'; g.fillRect(6, 92, 244, 4); g.fillStyle = '#ff9a3c'; g.fillRect(6, 92, 110, 4);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
 // ---------------------------------------------------------------------------------------------------------------- world
@@ -484,7 +536,7 @@ export function createWorld(canvas) {
     pads: { p: V(-1.0, STAGE_Y + 0.92, -0.3), ry: 0.1 },
     mic: { p: V(0.35, STAGE_Y + 1.32, 0.35), ry: 0 },
     keys: { p: V(1.55, STAGE_Y + 0.86, -0.35), ry: -0.12 },
-    decks: { p: V(3.2, STAGE_Y + 0.92, -0.75), ry: -0.35 },
+    decks: { p: V(3.0, STAGE_Y + 0.92, -0.75), ry: -0.35 },
   };
   for (const [n, s] of Object.entries(spots)) {
     const I = inst[n]; I.group.position.copy(s.p); I.group.rotation.y = s.ry; scene.add(I.group);
@@ -527,13 +579,14 @@ export function createWorld(canvas) {
   // their outlines read against the back wall), a white strobe that cracks on the snare when the shutter is up, and a
   // warm face light from the front that breathes with the kick ------------------------------------------------------
   const band = createBand({ scene, inst, spots, stageY: STAGE_Y });
-  // the cue, the way a rhythm game shows it: on the very pad, chord, string, mic or platter the player will hit, a ring
-  // closes over four beats, ticks brighter on each one, and meets the dot as the press is due
-  const ringG = new THREE.RingGeometry(0.86, 1, 56), cues = [];
+  // the cue, the way a rhythm game shows it: on the very pad, chord, string, mic or platter the player will hit, a fixed
+  // outline marks the spot and a ring closes onto it over the last two beats; ring meets outline = press now
+  const ringG = new THREE.RingGeometry(0.86, 1, 56), goalG = new THREE.RingGeometry(0.93, 1, 56), cues = [];
   for (let i = 0; i < 6; i++) {
     const ring = new THREE.Mesh(ringG, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
     const dot = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
-    ring.renderOrder = dot.renderOrder = 20; ring.visible = dot.visible = false; scene.add(ring, dot); cues.push({ ring, dot });
+    const goal = new THREE.Mesh(goalG, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+    ring.renderOrder = dot.renderOrder = goal.renderOrder = 20; ring.visible = dot.visible = goal.visible = false; scene.add(ring, dot, goal); cues.push({ ring, dot, goal });
   }
   const rim = new THREE.SpotLight(0xff3060, 0, 9, 0.9, 0.6, 1.3); rim.position.set(0, 3.3, -2.3); rim.target.position.set(0.3, 1.2, -0.2); scene.add(rim, rim.target);
   const bandStrobe = new THREE.SpotLight(0xffffff, 0, 10, 0.85, 0.35, 1.2); bandStrobe.position.set(-0.6, 3.6, 0.6); bandStrobe.target.position.set(0.3, 1.1, -0.4); scene.add(bandStrobe, bandStrobe.target);
@@ -629,6 +682,8 @@ export function createWorld(canvas) {
     const A = band.anchor(I.name); if (!A) return { pos: V(0.4, 2.2, 5.4), look: V(0, 1.0, -1.0) };
     const { head: H, fwd: F, right: R } = A, up = V(0, 1, 0), k = portrait ? 1.25 : 1;
     const P = (...terms) => terms.reduce((acc, [v, m]) => acc.add(v.clone().multiplyScalar(m)), H.clone());
+    if (kind === 'hero' && I.name === 'decks') // square on, a little above the booth: both players, the mixer & his face
+      return { pos: P([F, 1.2 * k], [R, -0.1 + drift], [up, 0.05]), look: H.clone().lerp(f, 0.5), fov: 46 };
     if (kind === 'hero') {
       const side = I.name === 'keys' || I.name === 'decks' ? -1 : 1; // swing toward the middle of the stage
       const tall = I.name === 'bass' || I.name === 'mic';
@@ -669,8 +724,24 @@ export function createWorld(canvas) {
     const look = c.clone().add(up.multiplyScalar(pos.distanceTo(c) * Math.tan(halfV) * 0.2));
     return { pos, look };
   }
+  // whatever the angle, the spot the player strikes stays in the frame, below the score tape: if it falls outside,
+  // the aim swings toward it until it is inside
+  const probe = new THREE.PerspectiveCamera();
+  function keepCue(want, I, kind) {
+    if (!I.cueWorld || kind === 'enter' || kind === 'rise' || kind === 'drop' || kind === 'wide') return want;
+    const spot = I.cueWorld({}, V());
+    probe.fov = want.fov || 46; probe.aspect = camera.aspect; probe.updateProjectionMatrix();
+    for (let i = 0; i < 12; i++) {
+      probe.position.copy(want.pos); probe.lookAt(want.look); probe.updateMatrixWorld();
+      const n = spot.clone().project(probe);
+      if (n.z < 1 && Math.abs(n.x) < 0.7 && n.y > -0.62 && n.y < 0.45) break;
+      want.look.lerp(spot, 0.2); // turn toward it, and step back a little so it fits
+      want.pos.add(want.pos.clone().sub(spot).setY(0).normalize().multiplyScalar(0.06));
+    }
+    return want;
+  }
   function placeCamera(kind, I, k, now) {
-    const want = framing(kind, I, k, camera.aspect);
+    const want = keepCue(framing(kind, I, k, camera.aspect), I, kind);
     if (!cam.to || cam.kind !== kind || cam.inst !== I.name) {
       cam.from = cam.to ? { pos: camera.position.clone(), look: cam.look.clone() } : null;
       cam.t0 = now; cam.kind = kind; cam.inst = I.name;
@@ -819,28 +890,35 @@ export function createWorld(canvas) {
 
       placeCamera(shot.kind, inst[shot.inst] || inst.pads, shotK, now);
 
-      // the cues, once the camera has moved, so the rings face it
-      let nc = 0;
+      // the cues, once the camera has moved, so the rings face it. Only each player's NEXT note shows, so one ring is ever
+      // closing on a spot: it appears two beats out, ticks on the beat between, and meets the outline on the press
+      let nc = 0; const cued = new Set();
       for (const a of inView) {
         const I = inst[a.target.inst || shot.inst];
         if (!I?.cueWorld || nc >= cues.length) continue;
         const outcome = state.outcomes.get(a.target.id);
         if (outcome === 'hit' || a.u < 0) continue;
+        const dead = outcome === 'miss', late = Math.max(0, a.dt);
+        if (dead && late > 0.35) continue;
+        if (!dead && cued.has(I.name)) continue;
+        if (!dead) cued.add(I.name);
         const C2 = cues[nc++], at = I.cueWorld(a.target, V());
-        const u = Math.min(1, a.u), dead = outcome === 'miss', late = Math.max(0, a.dt);
-        if (dead && late > 0.35) { C2.ring.visible = C2.dot.visible = false; continue; }
         if (!C2.dot.material.map) { C2.dot.material.map = glowT; C2.dot.material.needsUpdate = true; }
+        const u = Math.min(1, a.u), v = clamp01((u - 0.5) / 0.5); // v: the last two beats, 0 → 1
         const scale = Math.min(2.2, Math.max(1, camera.position.distanceTo(at) / 1.6)) * (a.target.big ? 1.25 : 1);
-        const R = 0.042 * scale * (I.cueSize || 1), grow = I.cueSize ? 1.6 : 3.2, beat = u * 4, tick = Math.exp(-(beat - Math.floor(beat)) * 9) * (u < 0.999 ? 1 : 0);
-        const col = dead ? red : u >= 0.999 ? white : jackCol;
-        C2.ring.position.copy(at); C2.ring.quaternion.copy(camera.quaternion);
-        C2.ring.scale.setScalar(R * (1 + grow * (1 - u)) * (1 + 0.12 * tick));
-        C2.ring.material.color.copy(col); C2.ring.material.opacity = clamp01(u * 3) * (0.55 + 0.45 * tick) * (dead ? 1 - late / 0.35 : 1);
-        C2.dot.position.copy(at); C2.dot.scale.setScalar(R * (1.6 + 1.6 * u * u + (u >= 0.999 ? 1.2 : 0)));
-        C2.dot.material.color.copy(col); C2.dot.material.opacity = clamp01(u * 2) * (dead ? 1 - late / 0.35 : 1);
-        C2.ring.visible = C2.dot.visible = true;
+        const R = 0.05 * scale * (I.cueSize || 1), grow = 2.2, beat = v * 2, tick = Math.exp(-(beat - Math.floor(beat)) * 9) * (v < 0.999 ? 1 : 0);
+        const now2 = v >= 0.97, fade = dead ? 1 - late / 0.35 : 1;
+        const col = dead ? red : now2 ? white : jackCol;
+        for (const m of [C2.ring, C2.goal]) { m.position.copy(at); m.quaternion.copy(camera.quaternion); }
+        C2.goal.scale.setScalar(R * (now2 ? 1.12 : 1)); C2.goal.material.color.copy(dead ? red : white);
+        C2.goal.material.opacity = clamp01(u * 2.5) * (now2 ? 1 : 0.5) * fade;
+        C2.ring.scale.setScalar(R * (1 + grow * (1 - v)) * (1 + 0.1 * tick));
+        C2.ring.material.color.copy(col); C2.ring.material.opacity = (v > 0 ? clamp01(v * 4) : 0) * (0.7 + 0.3 * tick) * fade;
+        C2.dot.position.copy(at); C2.dot.scale.setScalar(R * (1.2 + 1.2 * v * v + (now2 ? 1.6 : 0)));
+        C2.dot.material.color.copy(col); C2.dot.material.opacity = clamp01(u * 2) * (0.35 + 0.65 * v) * fade;
+        C2.ring.visible = C2.dot.visible = C2.goal.visible = true;
       }
-      for (let i = nc; i < cues.length; i++) cues[i].ring.visible = cues[i].dot.visible = false;
+      for (let i = nc; i < cues.length; i++) cues[i].ring.visible = cues[i].dot.visible = cues[i].goal.visible = false;
       composer.render();
     },
   };

@@ -86,12 +86,7 @@ async function boot() {
   let hitStopUntil = 0;
   const setHealth = (h) => {
     health = Math.max(0, Math.min(1, h)); hud.setHealth(health);
-    if (health < 0.3 && !warned) { warned = true; sfx.warn(); }
-    if (health >= 0.35) warned = false;
-    if (health <= 0 && !over) {
-      over = true; overAt = performance.now();
-      PM.gameOver(); hud.gameOver(PM.judge()?.score ?? 0);
-    }
+    // no game over: every run plays the whole song, and the score goes on the game's leaderboard
   };
   const restart = () => {
     over = false; finished = false; warned = false; health = 1; shown.length = 0; hud.reset(); world.reset?.();
@@ -141,6 +136,19 @@ async function boot() {
     hall.frequency.setTargetAtTime(hz, ctx.currentTime, 0.06);
   }
 
+  // the player the camera is on comes forward in the mix: their stem up, the rest of the record back a little
+  const STEMS_OF = { pads: ['drums'], bass: ['bass'], mic: ['vocals'], keys: ['piano', 'guitar'], decks: ['other'] };
+  let focusAt = 0;
+  function focusStem(name) {
+    const now = ctx.currentTime; if (now - focusAt < 0.2 || !player.bed) return; focusAt = now;
+    const up = STEMS_OF[name] || [];
+    for (const n of player.names || []) {
+      const g = player.bed[n]?.gain; if (!g) continue;
+      const want = !name ? 1 : up.includes(n) ? 1.35 : 0.62;
+      if (Math.abs(g.value - want) > 0.02) g.setTargetAtTime(want, now, 0.25);
+    }
+  }
+
   // the loop
   let last = performance.now();
   function frame(nowMs) {
@@ -165,7 +173,9 @@ async function boot() {
       inView.push({ target: g, u: 1 - d / lead, dt: -d });
     }
     const music = hearing(t, beat); music.beatIndex = Math.floor(beat?.beat ?? 0);
-    world.frame({ t, dt, now: nowMs / 1000, music, shot, shotK, shotIndex: i, inView, health, frozen: over });
+    focusStem(entering || ['wide', 'rise', 'drop'].includes(shot.kind) ? null : shot.inst); // the whole room on the wide shots
+    hud.hint(entering ? 1 : t < enterEnd + 6 ? 1 - (t - enterEnd) / 6 : 0);
+    world.frame({ t, dt, now: nowMs / 1000, music, shot, shotK, shotIndex: i, inView, health: 1, frozen: over });
     hud.draw(dt, beat?.phase ?? 0);
     hud.render();
   }

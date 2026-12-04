@@ -130,13 +130,14 @@ function person(spec) {
 }
 
 // ------------------------------------------------------------------------------------------------------- the five looks
-function spheresShell(parent, material, { n, r, rad, yMin, yMax, back = 0, seed = 3, cy = 0 }) {
+function spheresShell(parent, material, { n, r, rad, yMin, yMax, back = 0, seed = 3, cy = 0, openFront = false }) {
   let k = seed; const rnd = () => ((k = (k * 16807) % 2147483647) / 2147483647);
   const geo = new THREE.SphereGeometry(1, 10, 8);
   for (let i = 0; i < n; i++) {
     const a = rnd() * Math.PI * 2, y = yMin + rnd() * (yMax - yMin);
     const z = Math.cos(a), x = Math.sin(a);
     if (z > 0.55 && y > cy - 0.02 && y < cy + 0.09) continue; // keep the face clear
+    if (openFront && z > 0.2 && y < cy + 0.09) continue; // long hair falls behind the shoulders, never across the mouth
     const rr = rad * (y < cy ? 1.08 : Math.sqrt(Math.max(0.05, 1 - ((y - cy) / (rad * 1.25)) ** 2)));
     mesh(geo, material, V(x * rr, y, z * rr - back * (y < cy ? 1 : 0)), parent, { scale: [r * (0.8 + rnd() * 0.5), r * (0.8 + rnd() * 0.5), r * (0.8 + rnd() * 0.5)] });
   }
@@ -238,9 +239,8 @@ const LOOKS = {
         for (const k of ['L', 'R']) P.legs[k].shin.ride(mesh(new THREE.CylinderGeometry(0.062 * s, 0.062 * s, 0.05 * s, 12), std(0x7d97ba, { roughness: 0.9 }), null, P.root), 0.88); // rolled cuffs
         const h = P.head, hy = 0.15 * s;
         cap(0.112 * s, hair, 1.25, h, V(0, hy, -0.004));
-        spheresShell(h, hair, { n: 70, r: 0.034 * s, rad: 0.115 * s, yMin: hy - 0.24 * s, yMax: hy + 0.13 * s, back: 0.02 * s, cy: hy, seed: 11 }); // long curls to the shoulders
-        spheresShell(h, hair, { n: 14, r: 0.026 * s, rad: 0.085 * s, yMin: hy - 0.11 * s, yMax: hy - 0.06 * s, cy: hy + 0.2, seed: 5 }); // the beard
-        mesh(new THREE.SphereGeometry(0.03 * s, 12, 10), std(0x8a8076, { roughness: 0.95 }), V(0, hy - 0.105 * s, 0.07 * s), h); // grey at the chin
+        spheresShell(h, hair, { n: 70, r: 0.034 * s, rad: 0.115 * s, yMin: hy - 0.24 * s, yMax: hy + 0.13 * s, back: 0.02 * s, cy: hy, seed: 11, openFront: true }); // long curls to the shoulders
+        // clean-shaven: he's the youngest in the band
       },
     };
   },
@@ -273,7 +273,7 @@ const LOOKS = {
 
 // --------------------------------------------------------------------------------------------------------- the band
 // where each player stands, in its instrument's frame (x across, z toward the crowd)
-const STANDS = { pads: [0.02, -0.34], keys: [-0.05, -0.29], bass: [0.06, -0.17], mic: [0.0, -0.3], decks: [0.03, -0.32] };
+const STANDS = { pads: [0.02, -0.34], keys: [-0.05, -0.29], bass: [0.06, -0.17], mic: [0.0, -0.3], decks: [-0.04, -0.36] }; // behind the mixer, a reach from the left jog
 
 export function createBand({ scene, inst, spots, stageY }) {
   const players = {};
@@ -289,7 +289,7 @@ export function createBand({ scene, inst, spots, stageY }) {
 
   // the resting places of the hands, from the instruments themselves
   const T = V();
-  players.pads.homeL.copy(local('pads', inst.pads.padWorld(10, T))); players.pads.homeR.copy(local('pads', inst.pads.padWorld(9, T)));
+  players.pads.homeL.copy(local('pads', inst.pads.padWorld(9, T))); players.pads.homeR.copy(local('pads', inst.pads.padWorld(10, T))); // the controller faces him: low columns on his left
   players.keys.homeL.copy(local('keys', inst.keys.keyWorld(11, T))); players.keys.homeR.copy(local('keys', inst.keys.keyWorld(27, T))); // low notes under her left hand
   for (const n of ['pads', 'keys']) { players[n].aimL.copy(players[n].homeL); players[n].aimR.copy(players[n].homeR); }
 
@@ -359,7 +359,7 @@ export function createBand({ scene, inst, spots, stageY }) {
       return { side: 'LR', L: a, R: b };
     }
     const c = pts.reduce((a, b) => a.add(b), V()).divideScalar(pts.length);
-    const left = name === 'pads' ? idx.filter((i) => i % 4 >= 2).length * 2 >= idx.length : c.x > (pl.homeL.x + pl.homeR.x) / 2;
+    const left = name === 'pads' ? idx.filter((i) => i % 4 < 2).length * 2 >= idx.length : c.x > (pl.homeL.x + pl.homeR.x) / 2;
     return left ? { side: 'L', L: c } : { side: 'R', R: c };
   }
   return {
