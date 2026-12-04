@@ -570,7 +570,7 @@ function createWorld(canvas2) {
   key.shadow.mapSize.set(1024, 1024);
   key.shadow.bias = -4e-4;
   scene.add(key, key.target);
-  const bulbs = [];
+  const bulbs = [], bulbAt = [];
   for (const [x, z] of [[-2.6, -0.2], [0.2, 0.6], [2.8, -0.4]]) {
     const cord = new THREE.Mesh(new THREE.CylinderGeometry(4e-3, 4e-3, 1.2, 6), new THREE.MeshBasicMaterial({ color: 1118481 }));
     cord.position.set(x, H - 0.6, z);
@@ -579,6 +579,7 @@ function createWorld(canvas2) {
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 12), bm);
     bulb.position.set(x, H - 1.25, z);
     scene.add(bulb);
+    bulbAt.push(bulb.position.clone());
     const pl = new THREE.PointLight(C.tungsten, 3.2, 5.5, 1.6);
     pl.position.copy(bulb.position);
     scene.add(pl);
@@ -737,7 +738,7 @@ function createWorld(canvas2) {
       case "low":
         return { pos: V(mid.x - 0.4 * side + drift, STAGE_Y + 0.25, mid.z + 1.25 * far), look: mid.clone().add(V(0, 0.08, 0)) };
       case "top":
-        return { pos: V(mid.x + 0.02, mid.y + 1.45 * far + drift * 0.5, mid.z + 0.45 * far), look: mid.clone().add(V(0, 0, -0.02)) };
+        return topShot(I, f, j, aspect, drift);
       case "rise": {
         const u = ease(clamp01(k));
         return { pos: V(mid.x * (1 - u), mid.y + 0.5 + u * 3, mid.z + 1.3 - u * 0.3), look: V(mid.x * (1 - u), STAGE_Y + 0.2, mid.z - u * 0.9) };
@@ -760,6 +761,32 @@ function createWorld(canvas2) {
       default:
         return { pos: V(0.4, 2.2, 5.4), look: V(0, 1, -1) };
     }
+  }
+  function topShot(I, f, j, aspect, drift) {
+    const box = new THREE.Box3().setFromObject(I.group);
+    box.min.y = Math.max(box.min.y, f.y - 0.15);
+    box.expandByPoint(j);
+    const c = box.getCenter(V()), r = box.getSize(V()).length() * 0.5 + 0.08;
+    const halfV = THREE.MathUtils.degToRad(46 / 2), halfH = Math.atan(Math.tan(halfV) * aspect);
+    const narrow = Math.min(halfH, halfV), fill = aspect < 1 ? 0.9 : 0.8;
+    const ceiling = H - 0.3, dist = r / (fill * Math.tan(narrow));
+    let elev = THREE.MathUtils.degToRad(64);
+    if (c.y + dist * Math.sin(elev) > ceiling) elev = Math.max(THREE.MathUtils.degToRad(42), Math.asin(Math.min(1, (ceiling - c.y) / dist)));
+    const lean = 0.12 * Math.sign(j.x - c.x || 1) + drift * 0.1;
+    const at = (yaw) => V(c.x + dist * Math.cos(elev) * Math.sin(yaw), c.y + dist * Math.sin(elev), c.z + dist * Math.cos(elev) * Math.cos(yaw));
+    const clear = (p) => Math.min(...bulbAt.map((b) => new THREE.Line3(p, c).closestPointToPoint(b, true, V()).distanceTo(b)));
+    let pos = at(lean), best = clear(pos);
+    for (const d of [0.2, -0.2, 0.38, -0.38]) {
+      if (best >= 0.55) break;
+      const p = at(lean + d), k = clear(p);
+      if (k > best + 0.05) {
+        pos = p;
+        best = k;
+      }
+    }
+    const fwd = c.clone().sub(pos).normalize(), right = V().crossVectors(fwd, V(0, 1, 0)).normalize(), up = V().crossVectors(right, fwd);
+    const look = c.clone().add(up.multiplyScalar(pos.distanceTo(c) * Math.tan(halfV) * 0.2));
+    return { pos, look };
   }
   function placeCamera(kind, I, k, now) {
     const want = framing(kind, I, k, camera.aspect);
@@ -1435,6 +1462,7 @@ var shotAt = (shots, t) => {
 var PM = window.PlayMCP;
 var params = new URLSearchParams(location.search);
 var LEAD_BEATS = 4;
+var forceKind = params.get("frame");
 var canvas = document.getElementById("stage");
 var world = createWorld(canvas);
 var hud = createHud(world.renderer);
@@ -1625,7 +1653,8 @@ async function boot() {
     show(t);
     muffle(t);
     const entering = t < enterEnd;
-    const { shot, i } = entering ? { shot: enterShot, i: -1 } : shotAt(shots, t);
+    let { shot, i } = entering ? { shot: enterShot, i: -1 } : shotAt(shots, t);
+    if (forceKind && !entering) shot = { ...shot, kind: forceKind };
     const shotK = (t - shot.t0) / Math.max(1e-3, shot.t1 - shot.t0);
     const inView = [];
     for (let k = 0; k < targets.length; k++) {

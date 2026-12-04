@@ -395,11 +395,11 @@ export function createWorld(canvas) {
   const key = new THREE.SpotLight(C.tungsten, 26, 12, 0.75, 0.5, 1.4);
   key.position.set(1.2, 3.9, 2.0); key.target.position.set(0, 0.8, -0.4); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0004;
   scene.add(key, key.target);
-  const bulbs = [];
+  const bulbs = [], bulbAt = [];
   for (const [x, z] of [[-2.6, -0.2], [0.2, 0.6], [2.8, -0.4]]) {
     const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 1.2, 6), new THREE.MeshBasicMaterial({ color: 0x111111 })); cord.position.set(x, H - 0.6, z); scene.add(cord);
     const bm = new THREE.MeshStandardMaterial({ color: 0xffe0b0, emissive: 0xffa040, emissiveIntensity: 2 });
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 12), bm); bulb.position.set(x, H - 1.25, z); scene.add(bulb);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 12), bm); bulb.position.set(x, H - 1.25, z); scene.add(bulb); bulbAt.push(bulb.position.clone());
     const pl = new THREE.PointLight(C.tungsten, 3.2, 5.5, 1.6); pl.position.copy(bulb.position); scene.add(pl);
     bulbs.push({ m: bm, l: pl });
   }
@@ -525,7 +525,7 @@ export function createWorld(canvas) {
       case 'close': return { pos: V(mid.x + 0.15 * side + drift, mid.y + 0.45 * far, mid.z + 1.0 * far), look: mid.clone().add(V(0, -0.06, 0)) };
       case 'side': return { pos: V(j.x + side * 1.05 * far, j.y + 0.2 * far, j.z + 0.55 * far + drift), look: mid.clone().add(V(0, -0.1, 0)) };
       case 'low': return { pos: V(mid.x - 0.4 * side + drift, STAGE_Y + 0.25, mid.z + 1.25 * far), look: mid.clone().add(V(0, 0.08, 0)) };
-      case 'top': return { pos: V(mid.x + 0.02, mid.y + 1.45 * far + drift * 0.5, mid.z + 0.45 * far), look: mid.clone().add(V(0, 0, -0.02)) };
+      case 'top': return topShot(I, f, j, aspect, drift);
       case 'rise': { const u = ease(clamp01(k)); return { pos: V(mid.x * (1 - u), mid.y + 0.5 + u * 3.0, mid.z + 1.3 - u * 0.3), look: V(mid.x * (1 - u), STAGE_Y + 0.2, mid.z - u * 0.9) }; }
       case 'drop': { const u = ease(clamp01(k * 1.6)); return { pos: V(mid.x + 0.6 - u * 0.3, mid.y + 0.75 + u * 0.25, mid.z + 1.6 + u * 0.7), look: V(mid.x * 0.8, mid.y - 0.05, mid.z - 1.4 - u * 1.2) }; }
       case 'enter': {
@@ -542,6 +542,29 @@ export function createWorld(canvas) {
       }
       case 'wide': default: return { pos: V(0.4, 2.2, 5.4), look: V(0, 1.0, -1.0) };
     }
+  }
+  // The overhead shot: high and steep, far enough that the instrument and its jack sit inside the frame's narrow side
+  // with room around them, below the score tape, always under the ceiling, never with a hanging bulb in the way.
+  function topShot(I, f, j, aspect, drift) {
+    const box = new THREE.Box3().setFromObject(I.group);
+    box.min.y = Math.max(box.min.y, f.y - 0.15); // the stand's legs don't count, only the instrument on it
+    box.expandByPoint(j);
+    const c = box.getCenter(V()), r = box.getSize(V()).length() * 0.5 + 0.08;
+    const halfV = THREE.MathUtils.degToRad(46 / 2), halfH = Math.atan(Math.tan(halfV) * aspect);
+    const narrow = Math.min(halfH, halfV), fill = aspect < 1 ? 0.9 : 0.8; // share of the narrow half the instrument may take
+    const ceiling = H - 0.3, dist = r / (fill * Math.tan(narrow));
+    let elev = THREE.MathUtils.degToRad(64); // steep, not straight down: the keys and pads read, the cable runs in from the back
+    if (c.y + dist * Math.sin(elev) > ceiling) elev = Math.max(THREE.MathUtils.degToRad(42), Math.asin(Math.min(1, (ceiling - c.y) / dist)));
+    // swing around the instrument (never slide off it) to the nearest angle with no hanging bulb near the line of sight
+    const lean = 0.12 * Math.sign(j.x - c.x || 1) + drift * 0.1;
+    const at = (yaw) => V(c.x + dist * Math.cos(elev) * Math.sin(yaw), c.y + dist * Math.sin(elev), c.z + dist * Math.cos(elev) * Math.cos(yaw));
+    const clear = (p) => Math.min(...bulbAt.map((b) => new THREE.Line3(p, c).closestPointToPoint(b, true, V()).distanceTo(b)));
+    let pos = at(lean), best = clear(pos);
+    for (const d of [0.2, -0.2, 0.38, -0.38]) { if (best >= 0.55) break; const p = at(lean + d), k = clear(p); if (k > best + 0.05) { pos = p; best = k; } }
+    // aim a little above the instrument so it sits in the frame's lower part, clear of the score tape
+    const fwd = c.clone().sub(pos).normalize(), right = V().crossVectors(fwd, V(0, 1, 0)).normalize(), up = V().crossVectors(right, fwd);
+    const look = c.clone().add(up.multiplyScalar(pos.distanceTo(c) * Math.tan(halfV) * 0.2));
+    return { pos, look };
   }
   function placeCamera(kind, I, k, now) {
     const want = framing(kind, I, k, camera.aspect);

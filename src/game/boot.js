@@ -9,7 +9,8 @@ import { instrumentOf, onsetsFrom, planShots, shotAt } from './plan.js';
 
 const PM = window.PlayMCP;
 const params = new URLSearchParams(location.search);
-const LEAD_BEATS = 4; // a pulse is on the cable for one bar before it lands
+const LEAD_BEATS = 4;
+const forceKind = params.get('frame'); // a pulse is on the cable for one bar before it lands
 
 const canvas = document.getElementById('stage');
 const world = createWorld(canvas);
@@ -153,7 +154,8 @@ async function boot() {
     const lead = LEAD_BEATS * beatSec;
     show(t); muffle(t);
     const entering = t < enterEnd;
-    const { shot, i } = entering ? { shot: enterShot, i: -1 } : shotAt(shots, t);
+    let { shot, i } = entering ? { shot: enterShot, i: -1 } : shotAt(shots, t);
+    if (forceKind && !entering) shot = { ...shot, kind: forceKind }; // dev: ?frame=top shows every shot as that kind
     const shotK = (t - shot.t0) / Math.max(0.001, shot.t1 - shot.t0);
     const inView = [];
     for (let k = 0; k < targets.length; k++) {
