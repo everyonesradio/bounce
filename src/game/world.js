@@ -7,6 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createBand } from './players.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -120,10 +121,14 @@ function makePads() {
   const jack = jackOn(g, V(-0.245, 0.045, 0.12));
   jack.node.rotation.y = -Math.PI / 2;
   const st = stand(0.92, 0.6); st.position.y = -0.92; g.add(st);
+  let lastPads = [];
   return {
     name: 'pads', group: g, jack, focus: V(0.0, 0.09, 0.02), size: 0.5,
+    padWorld: (i, out) => pads[i].mesh.getWorldPosition(out),
+    pressed: () => lastPads,
     hit(target, grade, power) {
       const n = target ? (target.cls === 'kick' ? [12, 13] : target.cls === 'snare' ? [9, 10] : [((target.p || 0) * 7 + Math.round((target.t || 0) * 13)) % 16]) : [0];
+      lastPads = n;
       for (const i of n) { pads[i].press = power; }
       knobs[0].rotation.y += 0.6 * power;
     },
@@ -180,11 +185,15 @@ function makeKeys() {
   const jack = jackOn(g, V(kb.width / 2 + 0.066, 0.05, 0.08));
   jack.node.rotation.y = Math.PI / 2;
   const st = stand(0.86, 0.9); st.position.y = -0.86; g.add(st);
+  let lastKeys = [];
   return {
     name: 'keys', group: g, jack, focus: V(0.15, 0.1, 0.06), size: 0.9,
+    keyWorld: (i, out) => kb.keys[i].pivot.children[0].getWorldPosition(out),
+    pressed: () => lastKeys,
     hit(target, grade, power) {
       const base = ((target?.p ?? 60) - 48) % 24;
-      for (const o of [0, 4, 7]) { const k = kb.keys[(base + o + 37) % 37]; if (k) k.press = power; }
+      lastKeys = [0, 4, 7].map((o) => (base + o + 37) % 37);
+      for (const i of lastKeys) { const k = kb.keys[i]; if (k) k.press = power; }
     },
     idle(dt, music) {
       for (const k of kb.keys) { k.press = Math.max(0, k.press - dt * 3); k.pivot.rotation.x = 0.07 * Math.min(1, k.press * 1.5); }
@@ -194,39 +203,74 @@ function makeKeys() {
   };
 }
 
+// the bass: a sunburst four-string worn on a strap; the wrapper sits at the player's hip, the guitar tilted up toward
+// their left hand. The jack is on the body's lower edge, so the pulse lands in the guitar itself.
 function makeBass() {
   const g = new THREE.Group();
-  const kb = keyboard(25, { w: 0.022, depth: 0.11 });
-  const body = new THREE.Mesh(new RoundedBoxGeometry(kb.width + 0.16, 0.07, 0.34, 3, 0.012),
-    new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.5 }));
-  body.position.y = 0.035; body.castShadow = true; g.add(body);
-  const wood = mat('wood', () => new THREE.MeshStandardMaterial({ color: 0x6b3d1e, roughness: 0.6 }));
-  for (const s of [-1, 1]) { const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.1, 0.36), wood); cheek.position.set(s * (kb.width / 2 + 0.095), 0.05, 0); g.add(cheek); }
-  const panel = new THREE.Mesh(new THREE.BoxGeometry(kb.width + 0.15, 0.09, 0.012), new THREE.MeshStandardMaterial({ color: 0x1d1d1d, roughness: 0.4 }));
-  panel.position.set(0, 0.11, -0.16); panel.rotation.x = -0.5; g.add(panel);
-  const knobs = [];
-  for (let i = 0; i < 7; i++) {
-    const k = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.018, 16), new THREE.MeshStandardMaterial({ color: i === 3 ? 0xe8e2d0 : 0x0c0c0c, roughness: 0.4 }));
-    k.position.set(-0.23 + i * 0.075, 0.125, -0.15); k.rotation.x = -0.5; g.add(k); knobs.push(k);
+  const gtr = new THREE.Group(); gtr.rotation.set(0, -0.18, 0.42); g.add(gtr);
+  const body = new THREE.Shape();
+  body.moveTo(-0.27, 0);
+  body.bezierCurveTo(-0.27, 0.17, -0.06, 0.19, -0.02, 0.1);
+  body.bezierCurveTo(0.02, 0.08, 0.06, 0.17, 0.13, 0.15);
+  body.bezierCurveTo(0.15, 0.14, 0.12, 0.06, 0.09, 0.04);
+  body.lineTo(0.1, -0.035);
+  body.bezierCurveTo(0.12, -0.06, 0.1, -0.12, 0.06, -0.12);
+  body.bezierCurveTo(0.02, -0.12, -0.02, -0.08, -0.05, -0.12);
+  body.bezierCurveTo(-0.1, -0.19, -0.27, -0.17, -0.27, 0);
+  const bodyG = new THREE.ExtrudeGeometry(body, { depth: 0.045, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 3, curveSegments: 24 });
+  bodyG.translate(0, 0, -0.0225);
+  const burst = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+    const gr = x.createRadialGradient(96, 128, 8, 96, 128, 150);
+    gr.addColorStop(0, '#f0b048'); gr.addColorStop(0.42, '#d06a1e'); gr.addColorStop(0.7, '#6e170f'); gr.addColorStop(1, '#120606');
+    x.fillStyle = gr; x.fillRect(0, 0, 256, 256);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(1 / 0.42, 1 / 0.38); t.offset.set(0.27 / 0.42, 0.5); return t;
+  })();
+  const bodyM = new THREE.Mesh(bodyG, new THREE.MeshStandardMaterial({ map: burst, roughness: 0.22, metalness: 0.1 }));
+  bodyM.castShadow = true; gtr.add(bodyM);
+  const guard = new THREE.Shape();
+  guard.moveTo(-0.19, 0.05); guard.bezierCurveTo(-0.12, 0.12, -0.02, 0.1, 0.0, 0.06); guard.lineTo(0.08, 0.05); guard.lineTo(0.08, -0.04);
+  guard.bezierCurveTo(0.02, -0.1, -0.06, -0.09, -0.1, -0.11); guard.bezierCurveTo(-0.16, -0.13, -0.2, -0.06, -0.19, 0.05);
+  const gm = new THREE.Mesh(new THREE.ShapeGeometry(guard, 20), new THREE.MeshStandardMaterial({ color: 0xece2c6, roughness: 0.4 }));
+  gm.position.z = 0.0315; gtr.add(gm);
+  const blackM = new THREE.MeshStandardMaterial({ color: 0x0d0d0d, roughness: 0.4 });
+  for (const [x, y] of [[-0.075, 0.018], [-0.06, -0.018]]) { const pu = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.036, 0.01), blackM); pu.position.set(x, y, 0.036); gtr.add(pu); }
+  const chromeM = new THREE.MeshStandardMaterial({ color: 0xdedede, metalness: 1, roughness: 0.2 });
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.07, 0.008), chromeM); bridge.position.set(-0.2, 0, 0.034); gtr.add(bridge);
+  for (let i = 0; i < 3; i++) { const k = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.012, 16), blackM); k.rotation.x = Math.PI / 2; k.position.set(-0.17 + i * 0.03, -0.085, 0.036); gtr.add(k); }
+  const maple = new THREE.MeshStandardMaterial({ color: 0xd8b276, roughness: 0.4 });
+  const NUT = 0.73, BR = -0.2, SCALE = NUT - BR;
+  const neck = new THREE.Mesh(new THREE.BoxGeometry(NUT - 0.08, 0.045, 0.024), maple); neck.position.set((NUT + 0.08) / 2, 0, 0.012); neck.castShadow = true; gtr.add(neck);
+  const board = new THREE.Mesh(new THREE.BoxGeometry(NUT - 0.1, 0.043, 0.006), new THREE.MeshStandardMaterial({ color: 0x3a2014, roughness: 0.6 })); board.position.set((NUT + 0.1) / 2, 0, 0.027); gtr.add(board);
+  const fretX = (n) => NUT - SCALE * (1 - Math.pow(2, -n / 12));
+  for (let n = 1; n <= 20; n++) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.002, 0.043, 0.002), chromeM); f.position.set(fretX(n), 0, 0.031); gtr.add(f); }
+  for (const n of [3, 5, 7, 9, 12]) { const d = new THREE.Mesh(new THREE.CircleGeometry(0.004, 12), new THREE.MeshStandardMaterial({ color: 0xece2c6 })); d.position.set((fretX(n) + fretX(n - 1)) / 2, 0, 0.0305); gtr.add(d); }
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.075, 0.018), maple); head.position.set(NUT + 0.095, 0.012, 0.01); gtr.add(head);
+  for (let i = 0; i < 4; i++) { const tn = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.03, 10), chromeM); tn.position.set(NUT + 0.04 + i * 0.042, 0.048, 0.012); gtr.add(tn); }
+  const strings = [];
+  for (let i = 0; i < 4; i++) {
+    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.0011 + 0.0003 * (3 - i), 0.0011 + 0.0003 * (3 - i), SCALE, 6), chromeM);
+    st.rotation.z = Math.PI / 2; const y = -0.0135 + i * 0.009; st.position.set((NUT + BR) / 2, y, 0.037); gtr.add(st); strings.push({ m: st, y, amp: 0 });
   }
-  const led = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0xff3b1f, emissiveIntensity: 0.2 });
-  const ledM = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 8), led); ledM.position.set(0.28, 0.14, -0.15); g.add(ledM);
-  kb.group.position.set(kb.group.position.x, 0.07, 0.07); g.add(kb.group);
-  const jack = jackOn(g, V(-(kb.width / 2 + 0.11), 0.05, 0.1));
-  jack.node.rotation.y = -Math.PI / 2;
-  const st = stand(0.9, 0.7); st.position.y = -0.9; g.add(st);
-  let filt = 0;
+  const jack = jackOn(gtr, V(-0.2, -0.135, 0.012));
+  jack.node.rotation.x = 0.9;
+  let fret = 5, fretTo = 5, str = 1;
+  const at = (x, y, z, out) => out.set(x, y, z).applyMatrix4(gtr.matrixWorld);
   return {
-    name: 'bass', group: g, jack, focus: V(-0.05, 0.08, 0.05), size: 0.65,
+    name: 'bass', group: g, jack, focus: V(0.0, 0.03, 0.04), size: 0.65,
+    fretWorld: (out) => at(fretX(fret) + 0.025, strings[str].y, 0.04, out),
+    pluckWorld: (out) => at(-0.1, strings[str].y, 0.04, out),
+    pinWorld: (which) => (which === 'tail' ? at(-0.275, 0, 0, V()) : at(0.135, 0.152, 0, V())),
     hit(target, grade, power) {
-      const k = kb.keys[((target?.p ?? 40) - 36 + 48) % 25]; if (k) k.press = power;
-      filt = power; led.emissiveIntensity = 3 * power;
+      const p = target?.p ?? 40;
+      str = ((p % 4) + 4) % 4; fretTo = ((p - 28) % 9 + 9) % 9 + 1;
+      strings[str].amp = power;
     },
     idle(dt, music) {
-      for (const k of kb.keys) { k.press = Math.max(0, k.press - dt * 3); k.pivot.rotation.x = 0.07 * Math.min(1, k.press * 1.5); }
-      filt = Math.max(0, filt - dt * 2);
-      knobs[3].rotation.y = -1 + filt * 1.6 + music.bassLevel * 0.6;
-      led.emissiveIntensity = Math.max(0.2, led.emissiveIntensity - dt * 6);
+      fret += (fretTo - fret) * Math.min(1, dt * 14);
+      const t = performance.now() / 1000;
+      for (const s of strings) { s.amp *= Math.exp(-dt * 3); s.m.position.y = s.y + 0.0016 * s.amp * Math.sin(t * 160 + s.y * 900); s.m.scale.x = 1 + 1.2 * s.amp; }
+      void music;
     },
   };
 }
@@ -251,6 +295,7 @@ function makeMic() {
   let flare = 0, wob = 0;
   return {
     name: 'mic', group: g, jack, focus: V(0, -0.02, 0), size: 0.45,
+    handleWorld: (out) => handle.getWorldPosition(out),
     hit(target, grade, power) { flare = power; wob = 0.08 * power; onAir.emissiveIntensity = 2.5; },
     idle(dt, music) {
       flare = Math.max(0, flare - dt * 3.5);
@@ -286,6 +331,7 @@ function makeDecks() {
   let scratch = 0;
   return {
     name: 'decks', group: g, jack, focus: V(0.02, 0.1, 0.02), size: 0.5,
+    platterWorld: (out) => platter.getWorldPosition(out),
     hit(target, grade, power) { scratch = power; strobe.emissiveIntensity = 2.5; },
     idle(dt, music) {
       scratch = Math.max(0, scratch - dt * 3);
@@ -417,7 +463,7 @@ export function createWorld(canvas) {
     bass: makeBass(), pads: makePads(), mic: makeMic(), keys: makeKeys(), decks: makeDecks(),
   };
   const spots = {
-    bass: { p: V(-2.55, STAGE_Y + 0.9, -0.55), ry: 0.28 },
+    bass: { p: V(-2.5, STAGE_Y + 1.0, -0.42), ry: 0.28 },
     pads: { p: V(-1.0, STAGE_Y + 0.92, -0.3), ry: 0.1 },
     mic: { p: V(0.35, STAGE_Y + 1.5, 0.35), ry: 0 },
     keys: { p: V(1.55, STAGE_Y + 0.86, -0.35), ry: -0.12 },
@@ -459,6 +505,14 @@ export function createWorld(canvas) {
     I.cable = { curve, len, runFrom: Math.max(0, 1 - 2.7 / len) };
     I.jackWorld = jack;
   });
+
+  // the band, and the light that falls on them: a rim from behind the stage in the colour of the chord (always on, so
+  // their outlines read against the back wall), a white strobe that cracks on the snare when the shutter is up, and a
+  // warm face light from the front that breathes with the kick ------------------------------------------------------
+  const band = createBand({ scene, inst, spots, stageY: STAGE_Y });
+  const rim = new THREE.SpotLight(0xff3060, 0, 9, 0.9, 0.6, 1.3); rim.position.set(0, 3.3, -2.3); rim.target.position.set(0.3, 1.2, -0.2); scene.add(rim, rim.target);
+  const bandStrobe = new THREE.SpotLight(0xffffff, 0, 10, 0.85, 0.35, 1.2); bandStrobe.position.set(-0.6, 3.6, 0.6); bandStrobe.target.position.set(0.3, 1.1, -0.4); scene.add(bandStrobe, bandStrobe.target);
+  const faces = new THREE.SpotLight(0xffb27a, 0, 7, 0.75, 0.7, 1.4); faces.position.set(0.2, 2.2, 2.6); faces.target.position.set(0.3, 1.45, -0.5); scene.add(faces, faces.target);
 
   // pulses: a light travelling the last metres of a cable, landing in the jack on its press -------------------------
   const pulseG = new THREE.SphereGeometry(0.03, 16, 12);
@@ -600,14 +654,14 @@ export function createWorld(canvas) {
     jackScreen(name) { const p = inst[name].jackWorld.clone().project(camera); return { x: (p.x + 1) / 2, y: (1 - p.y) / 2 }; },
     hit(target, grade, name) {
       const I = inst[name]; const power = grade === 'perfect' ? 1 : grade === 'good' ? 0.72 : 0.45;
-      I.hit(target, grade, power);
+      I.hit(target, grade, power); band.hit(name, target, grade, power);
       I.jack.lamp.emissive.copy(jackCol); I.jack.lamp.emissiveIntensity = 5 * power;
       burst(I.jackWorld, grade === 'perfect' ? 0xfff0c0 : grade === 'good' ? C.jack : 0xb08a60, Math.round(40 * power), 1.6 * power);
       state.outcomes.set(target?.id, 'hit');
       if (grade === 'perfect') cam.fovPunch = 0.045; else if (grade === 'good') cam.fovPunch = 0.028;
     },
     miss(target, name) {
-      const I = inst[name];
+      const I = inst[name]; band.miss(name);
       I.jack.lamp.emissive.copy(red); I.jack.lamp.emissiveIntensity = 4;
       burst(I.jackWorld, C.miss, 14, 0.5);
       state.outcomes.set(target?.id, 'miss');
@@ -615,7 +669,7 @@ export function createWorld(canvas) {
     },
     empty(name) { const I = inst[name]; I.hit(null, 'ok', 0.25); burst(I.jackWorld, 0x885533, 5, 0.3); },
     setStreak(n) { state.streak = n; },
-    reset() { state.outcomes.clear(); state.streak = 0; },
+    reset() { state.outcomes.clear(); state.streak = 0; band.reset(); },
     // frame: t (song seconds), dt (seconds), music (levels), plan (current shot), targets in view
     frame({ t, dt, now, music, shot, shotK, inView, health, frozen }) {
       lastMusic = music;
@@ -667,6 +721,10 @@ export function createWorld(canvas) {
         dummy.scale.setScalar(1);
         frontBody.instanceMatrix.needsUpdate = frontHead.instanceMatrix.needsUpdate = frontPhone.instanceMatrix.needsUpdate = true;
         stageGlow.intensity = 5 + 6 * music.kick;
+        rim.color.setHSL(state.hue, 0.85, 0.55); rim.intensity = (6 + 10 * music.kick) * (0.45 + 0.55 * life) + 8 * state.open + 4 * streakGlow;
+        bandStrobe.intensity = state.open * (music.snare > 0.6 ? 70 * music.snare : 0) + (sec === 'build' ? 25 * music.hat : 0);
+        faces.intensity = (3 + 2 * music.kick) * (0.35 + 0.65 * life);
+        band.update(dt, now, music, inView, state.outcomes, state.streak);
         for (const I of Object.values(inst)) {
           I.idle(dt, music);
           const L = I.jack.lamp; L.emissiveIntensity = Math.max(0.6, L.emissiveIntensity - dt * 9);
