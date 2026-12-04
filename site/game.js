@@ -972,7 +972,9 @@ function makeMic() {
     focus: V2(0, -0.02, 0),
     size: 0.45,
     handleWorld: (out) => handle.getWorldPosition(out),
-    cueWorld: (target, out) => grille.getWorldPosition(out),
+    cueWorld: (target, out) => handle.getWorldPosition(out),
+    // on the mic in her hand, not over her face
+    cueSize: 0.6,
     hit(target, grade, power) {
       flare = power;
       wob = 0.08 * power;
@@ -1419,12 +1421,15 @@ function createWorld(canvas2) {
         const pick = inst.bass.pluckWorld(V2());
         return { pos: P([R, -0.85 * k], [F, 0.65 * k], [up, -0.3]), look: H2.clone().lerp(pick, 0.4), fov: 48 };
       }
+      case "decks":
+        return { pos: P([F, 0.35 * k], [R, -1 * k], [up, 0.2]), look: H2.clone().lerp(f, 0.4), fov: 50 };
+      // the side of the booth: his profile over the platter
       case "mic":
         return { pos: P([F, -0.55 * k], [R, 0.45 + drift], [up, 0.12]), look: P([F, 0.9], [up, -0.1]), fov: 52 };
       // past her shoulder to the mic & the crowd
       default: {
         const side = I.name === "keys" ? -1 : 1;
-        return { pos: P([F, -0.45 * k], [R, (0.5 + drift * 0.5) * side], [up, 0.75 * k]), look: f.clone(), fov: 50 };
+        return { pos: P([F, -0.4 * k], [R, (0.68 + drift * 0.5) * side], [up, 0.8 * k]), look: f.clone(), fov: 50 };
       }
     }
   }
@@ -1706,11 +1711,11 @@ function createWorld(canvas2) {
           C2.dot.material.needsUpdate = true;
         }
         const scale = Math.min(2.2, Math.max(1, camera.position.distanceTo(at) / 1.6)) * (a.target.big ? 1.25 : 1);
-        const R = 0.042 * scale, beat = u * 4, tick = Math.exp(-(beat - Math.floor(beat)) * 9) * (u < 0.999 ? 1 : 0);
+        const R = 0.042 * scale * (I.cueSize || 1), grow = I.cueSize ? 1.6 : 3.2, beat = u * 4, tick = Math.exp(-(beat - Math.floor(beat)) * 9) * (u < 0.999 ? 1 : 0);
         const col = dead ? red : u >= 0.999 ? white : jackCol;
         C2.ring.position.copy(at);
         C2.ring.quaternion.copy(camera.quaternion);
-        C2.ring.scale.setScalar(R * (1 + 3.2 * (1 - u)) * (1 + 0.12 * tick));
+        C2.ring.scale.setScalar(R * (1 + grow * (1 - u)) * (1 + 0.12 * tick));
         C2.ring.material.color.copy(col);
         C2.ring.material.opacity = clamp012(u * 3) * (0.55 + 0.45 * tick) * (dead ? 1 - late / 0.35 : 1);
         C2.dot.position.copy(at);
@@ -1728,12 +1733,12 @@ function rugTexture() {
   const c = document.createElement("canvas");
   c.width = c.height = 512;
   const g = c.getContext("2d");
-  g.fillStyle = "#e8e1cf";
+  g.fillStyle = "#4a2e26";
   g.fillRect(0, 0, 512, 512);
   let s = 5;
   const r = () => (s = s * 16807 % 2147483647) / 2147483647;
   for (let i = 0; i < 90; i++) {
-    g.fillStyle = ["#f08a1c", "#1b1b1b", "#f2c21b"][i % 3];
+    g.fillStyle = ["#a8561a", "#151515", "#a8841a"][i % 3];
     g.beginPath();
     const x = r() * 512, y = r() * 512, rad = 12 + r() * 30;
     for (let k = 0; k < 9; k++) {
