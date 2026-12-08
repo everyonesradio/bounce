@@ -5,6 +5,7 @@ Bounce: play 3D instruments in your browser, make a song and send it to someone.
 ## Conventions
 
 - **Commits:** one short lowercase sentence about why. No `feat:` prefixes. `&` for and, `w/` for with.
+- **Branches:** `TS-<id>/<slug>`, where `TS-<id>` is the ticket's Task ID in the Notion Project Plan and the slug is 2–3 lowercase words, e.g. `TS-115/fix-links`. No ticket yet? Create one first. Never commit to `main`.
 - **PR titles:** a short Title Case headline.
 
 ## Notion is the project brain
